@@ -38,6 +38,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+import ssl
+ssl._create_default_https_context = ssl._create_unverified_context
+
 # ---------------------------------------------------------------------------
 # Воспроизводимость
 # ---------------------------------------------------------------------------
@@ -87,7 +90,8 @@ def run_epoch(
 
     with torch.set_grad_enabled(train):
         for batch_mel, batch_labels in loader:
-            batch_mel    = batch_mel.to(device, non_blocking=True)
+            # batch_mel    = batch_mel.to(device, non_blocking=True)
+            batch_mel = batch_mel.to(next(model.parameters()).device)
             batch_labels = batch_labels.to(device, non_blocking=True)
 
             # Forward
@@ -174,7 +178,8 @@ def train(data_dir: Path) -> None:
     cfg = TRAINING_CONFIG
     set_seed(cfg.seed)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     logger.info(f"Устройство: {device}")
 
     # --- Данные ---

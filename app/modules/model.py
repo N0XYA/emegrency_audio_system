@@ -108,7 +108,7 @@ class EmergencyAudioClassifier(nn.Module):
         logger.info(f"Модель сохранена: {path}")
 
     @classmethod
-    def load(cls, path: Path, device: torch.device = torch.device("cpu"), **kwargs) -> "EmergencyAudioClassifier":
+    def load(cls, path: Path, device: torch.device = torch.device("mps"), **kwargs) -> "EmergencyAudioClassifier":
         model = cls(**kwargs)
         state = torch.load(path, map_location=device)
         model.load_state_dict(state)
@@ -134,7 +134,8 @@ def count_parameters(model: nn.Module) -> int:
 
 def build_model(pretrained: bool = True, device: Optional[torch.device] = None) -> EmergencyAudioClassifier:
     if device is None:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     model = EmergencyAudioClassifier(pretrained=pretrained)
     model = model.to(device)
     count_parameters(model)

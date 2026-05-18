@@ -52,7 +52,7 @@ async def lifespan(app: FastAPI):
 
     # 3. Загрузка модели
     try:
-        model_manager.initialize(model_path=TRAINING_CONFIG.best_model_path)
+        model_manager.initialize(model_path=TRAINING_CONFIG.best_model_path, device="mps")
         model_loaded.set(1)
         logger.info("Модель загружена и готова к инференсу.")
     except FileNotFoundError as e:
