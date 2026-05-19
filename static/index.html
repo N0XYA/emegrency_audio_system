@@ -1,0 +1,1477 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Интеллектуальная система распознавания аварийных сигналов</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:        #090b0f;
+  --surface:   #0f1318;
+  --surface2:  #161b23;
+  --border:    #1e2630;
+  --accent:    #e8400c;
+  --accent2:   #ff6b35;
+  --amber:     #f0a500;
+  --green:     #2dca72;
+  --blue:      #3d9be9;
+  --text:      #d8dde6;
+  --text-dim:  #58667a;
+  --text-mid:  #8a96a8;
+  --glow:      rgba(232,64,12,0.18);
+  --glow2:     rgba(232,64,12,0.06);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Noto Sans', sans-serif;
+  font-weight: 300;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ── GRID BACKGROUND ── */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image:
+    linear-gradient(rgba(232,64,12,0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(232,64,12,0.04) 1px, transparent 1px);
+  background-size: 48px 48px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── HEADER ── */
+header {
+  position: relative; z-index: 10;
+  border-bottom: 1px solid var(--border);
+  padding: 0 32px;
+  display: flex; align-items: center; justify-content: space-between;
+  height: 64px;
+  background: rgba(9,11,15,0.92);
+  backdrop-filter: blur(12px);
+}
+
+.logo {
+  display: flex; align-items: center; gap: 12px;
+}
+.logo-icon {
+  width: 36px; height: 36px;
+  border: 2px solid var(--accent);
+  border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  position: relative;
+  box-shadow: 0 0 12px var(--glow);
+}
+.logo-icon::after {
+  content: '';
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+@keyframes pulse-dot {
+  0%,100% { opacity:1; transform:scale(1); box-shadow: 0 0 0 0 rgba(232,64,12,0.6); }
+  50% { opacity:0.8; transform:scale(0.9); box-shadow: 0 0 0 6px rgba(232,64,12,0); }
+}
+
+.logo-text {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 17px;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+.logo-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; color: var(--text-dim);
+  letter-spacing: 0.12em;
+  margin-top: 1px;
+}
+
+.status-bar {
+  display: flex; align-items: center; gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; color: var(--text-dim);
+}
+.status-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+  animation: blink 3s ease-in-out infinite;
+}
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+/* ── TABS ── */
+.tab-bar {
+  position: relative; z-index: 10;
+  display: flex; gap: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 0 32px;
+  background: rgba(9,11,15,0.7);
+}
+.tab {
+  padding: 18px 28px;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 600; font-size: 13px;
+  letter-spacing: 0.1em;
+  color: var(--text-dim);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s;
+  display: flex; align-items: center; gap: 8px;
+  text-transform: uppercase;
+  user-select: none;
+}
+.tab:hover { color: var(--text-mid); }
+.tab.active {
+  color: var(--accent2);
+  border-bottom-color: var(--accent);
+}
+.tab-icon { font-size: 15px; }
+
+/* ── PANELS ── */
+.panel { display: none; position: relative; z-index: 5; }
+.panel.active { display: block; }
+
+.container {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 40px 32px;
+}
+
+/* ── CARDS ── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 28px;
+  margin-bottom: 20px;
+}
+.card-title {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 600; font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 20px;
+  display: flex; align-items: center; gap: 8px;
+}
+.card-title::before {
+  content: '';
+  width: 3px; height: 14px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+/* ── DROP ZONE ── */
+.drop-zone {
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  padding: 52px 32px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.25s;
+  position: relative;
+  overflow: hidden;
+}
+.drop-zone::before {
+  content: '';
+  position: absolute; inset: 0;
+  background: radial-gradient(ellipse at center, var(--glow2) 0%, transparent 70%);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.drop-zone:hover, .drop-zone.drag-over {
+  border-color: var(--accent);
+  background: rgba(232,64,12,0.04);
+}
+.drop-zone:hover::before, .drop-zone.drag-over::before { opacity: 1; }
+
+.drop-icon {
+  font-size: 40px; margin-bottom: 14px;
+  display: block; opacity: 0.6;
+}
+.drop-label {
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 16px; font-weight: 600;
+  color: var(--text-mid);
+  letter-spacing: 0.05em;
+}
+.drop-sub {
+  font-size: 12px; color: var(--text-dim);
+  margin-top: 6px;
+  font-family: 'JetBrains Mono', monospace;
+}
+.drop-filename {
+  margin-top: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; color: var(--accent2);
+  display: none;
+}
+
+input[type=file] { display: none; }
+
+/* ── BUTTONS ── */
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 12px 28px;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border: none; border-radius: 8px;
+  cursor: pointer; transition: all 0.2s;
+}
+.btn-primary {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 18px rgba(232,64,12,0.3);
+}
+.btn-primary:hover {
+  background: var(--accent2);
+  box-shadow: 0 0 26px rgba(232,64,12,0.5);
+  transform: translateY(-1px);
+}
+.btn-primary:disabled {
+  background: var(--surface2);
+  color: var(--text-dim);
+  box-shadow: none; cursor: not-allowed; transform: none;
+}
+.btn-outline {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-mid);
+}
+.btn-outline:hover {
+  border-color: var(--accent);
+  color: var(--accent2);
+}
+.btn-danger {
+  background: rgba(232,64,12,0.15);
+  border: 1px solid var(--accent);
+  color: var(--accent2);
+}
+.btn-danger:hover {
+  background: rgba(232,64,12,0.25);
+}
+.btn-actions { display: flex; gap: 12px; margin-top: 20px; }
+
+/* ── RESULT CARD ── */
+.result-block {
+  display: none;
+  animation: fadeIn 0.4s ease;
+}
+.result-block.visible { display: block; }
+@keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+
+.result-main {
+  display: flex; align-items: flex-start;
+  justify-content: space-between;
+  gap: 32px;
+  flex-wrap: wrap;
+}
+
+.predicted-class {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700;
+  font-size: 42px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--accent2);
+  text-shadow: 0 0 30px rgba(232,64,12,0.4);
+}
+.predicted-label {
+  font-size: 11px; color: var(--text-dim);
+  font-family: 'JetBrains Mono', monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.confidence-ring {
+  position: relative;
+  width: 100px; height: 100px;
+  flex-shrink: 0;
+}
+.confidence-ring svg { transform: rotate(-90deg); }
+.ring-bg { fill: none; stroke: var(--surface2); stroke-width: 8; }
+.ring-fill {
+  fill: none; stroke: var(--accent); stroke-width: 8;
+  stroke-linecap: round;
+  stroke-dasharray: 283;
+  stroke-dashoffset: 283;
+  transition: stroke-dashoffset 0.8s cubic-bezier(0.4,0,0.2,1);
+  filter: drop-shadow(0 0 6px rgba(232,64,12,0.6));
+}
+.ring-label {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+}
+.ring-pct {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 22px; color: var(--text);
+}
+.ring-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; color: var(--text-dim);
+  letter-spacing: 0.08em;
+}
+
+.meta-row {
+  display: flex; gap: 24px; margin-top: 20px; flex-wrap: wrap;
+}
+.meta-item {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+.meta-key { color: var(--text-dim); }
+.meta-val { color: var(--blue); }
+
+/* ── PROB BARS ── */
+.prob-bars { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; }
+.prob-row { display: flex; align-items: center; gap: 12px; }
+.prob-name {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; color: var(--text-mid);
+  width: 160px; flex-shrink: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.prob-track {
+  flex: 1; height: 6px;
+  background: var(--surface2);
+  border-radius: 3px; overflow: hidden;
+}
+.prob-fill {
+  height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  width: 0;
+  transition: width 0.7s cubic-bezier(0.4,0,0.2,1);
+}
+.prob-fill.top { background: linear-gradient(90deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 8px rgba(232,64,12,0.5); }
+.prob-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; color: var(--text-dim);
+  width: 44px; text-align: right;
+}
+
+/* ── ALERT BADGE ── */
+.alert-badge {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-top: 10px;
+}
+.alert-badge.alert {
+  background: rgba(232,64,12,0.15);
+  border: 1px solid var(--accent);
+  color: var(--accent2);
+}
+.alert-badge.safe {
+  background: rgba(45,202,114,0.1);
+  border: 1px solid rgba(45,202,114,0.3);
+  color: var(--green);
+}
+.alert-badge .dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: currentColor;
+}
+
+/* ── LOADER ── */
+.loader { display: none; align-items: center; gap: 12px; padding: 20px 0; }
+.loader.visible { display: flex; }
+.spinner {
+  width: 22px; height: 22px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.loader-text {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; color: var(--text-dim);
+}
+
+/* ── TASK STATUS ── */
+.task-info {
+  display: none;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  padding: 16px 20px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 16px;
+  line-height: 1.8;
+}
+.task-info.visible { display: block; }
+.task-key { color: var(--text-dim); }
+.task-val { color: var(--blue); }
+.task-status-badge {
+  display: inline-block;
+  padding: 2px 10px; border-radius: 12px;
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase;
+}
+.status-pending  { background: rgba(240,165,0,0.15);  color: var(--amber); border: 1px solid rgba(240,165,0,0.3); }
+.status-processing{ background: rgba(61,155,233,0.15); color: var(--blue);  border: 1px solid rgba(61,155,233,0.3); }
+.status-done     { background: rgba(45,202,114,0.15); color: var(--green); border: 1px solid rgba(45,202,114,0.3); }
+.status-error    { background: rgba(232,64,12,0.15);  color: var(--accent2); border: 1px solid var(--accent); }
+
+/* ── WEBSOCKET PANEL ── */
+.ws-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+@media(max-width:800px){ .ws-layout{ grid-template-columns:1fr; } }
+
+.mic-control {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 20px; padding: 32px;
+}
+
+.mic-btn {
+  width: 96px; height: 96px; border-radius: 50%;
+  border: 2px solid var(--border);
+  background: var(--surface2);
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 36px;
+  transition: all 0.25s;
+  position: relative;
+}
+.mic-btn:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 20px var(--glow);
+}
+.mic-btn.recording {
+  border-color: var(--accent);
+  background: rgba(232,64,12,0.1);
+  box-shadow: 0 0 30px var(--glow);
+  animation: mic-pulse 1.5s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  0%,100%{ box-shadow: 0 0 20px var(--glow); }
+  50%    { box-shadow: 0 0 50px rgba(232,64,12,0.4), 0 0 80px rgba(232,64,12,0.15); }
+}
+
+.mic-status {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; color: var(--text-dim);
+  text-align: center; letter-spacing: 0.08em;
+}
+.mic-status.active { color: var(--accent2); }
+
+.session-info {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; color: var(--text-dim);
+  text-align: center;
+}
+
+/* ── OSCILLOSCOPE ── */
+.oscilloscope {
+  width: 100%; height: 80px;
+  background: var(--surface2);
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+/* ── LIVE FEED ── */
+.live-feed {
+  height: 340px;
+  overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  padding-right: 4px;
+}
+.live-feed::-webkit-scrollbar { width: 4px; }
+.live-feed::-webkit-scrollbar-track { background: transparent; }
+.live-feed::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+.feed-empty {
+  display: flex; align-items: center; justify-content: center;
+  height: 100%;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; color: var(--text-dim);
+  flex-direction: column; gap: 8px;
+  opacity: 0.5;
+}
+
+.feed-item {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  animation: slideIn 0.2s ease;
+  flex-shrink: 0;
+}
+@keyframes slideIn { from{opacity:0;transform:translateX(-6px)} to{opacity:1;transform:none} }
+
+.feed-item.detection {
+  border-color: var(--accent);
+  background: rgba(232,64,12,0.08);
+  box-shadow: 0 0 16px rgba(232,64,12,0.15);
+}
+
+.feed-header {
+  display: flex; justify-content: space-between;
+  align-items: center; margin-bottom: 6px;
+}
+.feed-event {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 13px;
+  letter-spacing: 0.08em;
+}
+.feed-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; color: var(--text-dim);
+}
+
+.feed-bars { display: flex; gap: 4px; align-items: flex-end; height: 28px; }
+.feed-bar {
+  flex: 1; border-radius: 2px 2px 0 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-width: 0;
+  transition: height 0.3s;
+  position: relative;
+}
+.feed-bar.active {
+  background: linear-gradient(to top, var(--accent), var(--accent2));
+  border-color: var(--accent);
+  box-shadow: 0 0 6px rgba(232,64,12,0.4);
+}
+.feed-bar-label {
+  position: absolute; bottom: -18px; left: 50%;
+  transform: translateX(-50%);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px; color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* ── DETECTION ALERT ── */
+.detection-flash {
+  position: fixed; top: 80px; right: 24px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  padding: 16px 20px;
+  box-shadow: 0 0 30px var(--glow), 0 8px 32px rgba(0,0,0,0.5);
+  z-index: 1000;
+  min-width: 260px;
+  animation: flash-in 0.3s cubic-bezier(0.34,1.56,0.64,1);
+  display: none;
+}
+.detection-flash.show { display: block; }
+@keyframes flash-in {
+  from{ opacity:0; transform:translateX(20px) scale(0.95); }
+  to  { opacity:1; transform:none; }
+}
+.flash-title {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 11px;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--accent2); margin-bottom: 6px;
+  display: flex; align-items: center; gap: 6px;
+}
+.flash-class {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 28px;
+  color: var(--text); letter-spacing: 0.04em;
+}
+.flash-conf {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; color: var(--text-dim);
+  margin-top: 4px;
+}
+
+/* ── STATS ROW ── */
+.stats-row {
+  display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 20px;
+}
+.stat-box {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 20px; flex: 1; min-width: 120px;
+}
+.stat-val {
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700; font-size: 28px;
+  color: var(--text); line-height: 1;
+}
+.stat-key {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; color: var(--text-dim);
+  margin-top: 4px; letter-spacing: 0.08em;
+}
+
+/* ── CLASS LEGEND ── */
+.class-legend {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px;
+}
+.class-chip {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; color: var(--text-dim);
+  letter-spacing: 0.06em;
+  background: var(--surface2);
+}
+.class-chip.emergency {
+  border-color: rgba(232,64,12,0.4);
+  color: var(--accent2);
+  background: rgba(232,64,12,0.08);
+}
+.class-chip.background {
+  border-color: rgba(45,202,114,0.3);
+  color: var(--green);
+  background: rgba(45,202,114,0.06);
+}
+
+/* ── ERROR ── */
+.error-msg {
+  display: none;
+  padding: 14px 18px;
+  background: rgba(232,64,12,0.08);
+  border: 1px solid rgba(232,64,12,0.3);
+  border-radius: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; color: var(--accent2);
+  margin-top: 16px;
+}
+.error-msg.visible { display: block; }
+
+/* ── SECTION TITLE ── */
+.section-desc {
+  font-size: 13px; color: var(--text-dim);
+  line-height: 1.7; margin-bottom: 24px;
+  border-left: 3px solid var(--border);
+  padding-left: 14px;
+}
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">
+    <div class="logo-icon"></div>
+    <div>
+      <div class="logo-text">ИС распознавания аварийных сигналов</div>
+      <div class="logo-sub">Emergency Audio Recognition · v1.0</div>
+    </div>
+  </div>
+  <div class="status-bar">
+    <div class="status-dot" id="apiDot"></div>
+    <span id="apiStatus">Проверка соединения…</span>
+  </div>
+</header>
+
+<!-- TAB BAR -->
+<div class="tab-bar">
+  <div class="tab active" data-tab="sync">
+    <span class="tab-icon">📁</span> Загрузка файла
+  </div>
+  <div class="tab" data-tab="async">
+    <span class="tab-icon">⚙️</span> Очередь задач
+  </div>
+  <div class="tab" data-tab="stream">
+    <span class="tab-icon">🎙️</span> Потоковый режим
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════
+     PANEL 1 — SYNC
+════════════════════════════════════════════════ -->
+<div class="panel active" id="panel-sync">
+<div class="container">
+
+  <p class="section-desc">
+    Синхронный режим — файл отправляется на сервер и обрабатывается немедленно.
+    Ответ возвращается после завершения инференса. Подходит для файлов до 50 МБ.
+  </p>
+
+  <div class="class-legend">
+    <span class="class-chip emergency">🚑 ambulance</span>
+    <span class="class-chip emergency">🚒 firetruck</span>
+    <span class="class-chip emergency">🚔 police</span>
+    <span class="class-chip emergency">🚨 air_raid_siren</span>
+    <span class="class-chip background">🔇 neutral</span>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Аудиофайл</div>
+    <div class="drop-zone" id="syncDrop">
+      <span class="drop-icon">🔊</span>
+      <div class="drop-label">Перетащите файл или нажмите для выбора</div>
+      <div class="drop-sub">WAV · MP3 · FLAC &nbsp;|&nbsp; до 50 МБ</div>
+      <div class="drop-filename" id="syncFilename"></div>
+    </div>
+    <input type="file" id="syncFile" accept=".wav,.mp3,.flac">
+
+    <div class="btn-actions">
+      <button class="btn btn-primary" id="syncSubmit" disabled>▶ Классифицировать</button>
+      <button class="btn btn-outline" id="syncClear">Сбросить</button>
+    </div>
+
+    <div class="loader" id="syncLoader">
+      <div class="spinner"></div>
+      <span class="loader-text">Выполняется инференс…</span>
+    </div>
+    <div class="error-msg" id="syncError"></div>
+  </div>
+
+  <div class="card result-block" id="syncResult">
+    <div class="card-title">Результат классификации</div>
+    <div class="result-main">
+      <div>
+        <div class="predicted-label">Предсказанный класс</div>
+        <div class="predicted-class" id="syncClass">—</div>
+        <div id="syncAlert"></div>
+        <div class="meta-row">
+          <div class="meta-item"><span class="meta-key">время: </span><span class="meta-val" id="syncTime">—</span></div>
+          <div class="meta-item"><span class="meta-key">фреймов: </span><span class="meta-val" id="syncFrames">—</span></div>
+        </div>
+      </div>
+      <div class="confidence-ring">
+        <svg width="100" height="100" viewBox="0 0 100 100">
+          <circle class="ring-bg" cx="50" cy="50" r="45"/>
+          <circle class="ring-fill" id="syncRing" cx="50" cy="50" r="45"/>
+        </svg>
+        <div class="ring-label">
+          <div class="ring-pct" id="syncConf">0%</div>
+          <div class="ring-sub">confidence</div>
+        </div>
+      </div>
+    </div>
+    <div class="prob-bars" id="syncBars"></div>
+  </div>
+
+</div>
+</div>
+
+<!-- ═══════════════════════════════════════════════
+     PANEL 2 — ASYNC
+════════════════════════════════════════════════ -->
+<div class="panel" id="panel-async">
+<div class="container">
+
+  <p class="section-desc">
+    Асинхронный режим через очередь задач Celery + Redis.
+    После отправки файла сервер немедленно возвращает идентификатор задачи,
+    а инференс выполняется в фоновом воркере. Статус обновляется автоматически.
+  </p>
+
+  <div class="class-legend">
+    <span class="class-chip emergency">🚑 ambulance</span>
+    <span class="class-chip emergency">🚒 firetruck</span>
+    <span class="class-chip emergency">🚔 police</span>
+    <span class="class-chip emergency">🚨 air_raid_siren</span>
+    <span class="class-chip background">🔇 neutral</span>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Аудиофайл</div>
+    <div class="drop-zone" id="asyncDrop">
+      <span class="drop-icon">🔊</span>
+      <div class="drop-label">Перетащите файл или нажмите для выбора</div>
+      <div class="drop-sub">WAV · MP3 · FLAC &nbsp;|&nbsp; до 50 МБ</div>
+      <div class="drop-filename" id="asyncFilename"></div>
+    </div>
+    <input type="file" id="asyncFile" accept=".wav,.mp3,.flac">
+
+    <div class="btn-actions">
+      <button class="btn btn-primary" id="asyncSubmit" disabled>⚙ Отправить в очередь</button>
+      <button class="btn btn-outline" id="asyncClear">Сбросить</button>
+    </div>
+
+    <div class="loader" id="asyncLoader">
+      <div class="spinner"></div>
+      <span class="loader-text" id="asyncLoaderText">Отправка задачи…</span>
+    </div>
+    <div class="error-msg" id="asyncError"></div>
+
+    <div class="task-info" id="taskInfo">
+      <div><span class="task-key">task_id: </span><span class="task-val" id="taskId">—</span></div>
+      <div><span class="task-key">request_id: </span><span class="task-val" id="taskReqId">—</span></div>
+      <div><span class="task-key">статус: </span><span id="taskStatusBadge"></span></div>
+    </div>
+  </div>
+
+  <div class="card result-block" id="asyncResult">
+    <div class="card-title">Результат задачи</div>
+    <div class="result-main">
+      <div>
+        <div class="predicted-label">Предсказанный класс</div>
+        <div class="predicted-class" id="asyncClass">—</div>
+        <div id="asyncAlert"></div>
+        <div class="meta-row">
+          <div class="meta-item"><span class="meta-key">время: </span><span class="meta-val" id="asyncTime">—</span></div>
+        </div>
+      </div>
+      <div class="confidence-ring">
+        <svg width="100" height="100" viewBox="0 0 100 100">
+          <circle class="ring-bg" cx="50" cy="50" r="45"/>
+          <circle class="ring-fill" id="asyncRing" cx="50" cy="50" r="45"/>
+        </svg>
+        <div class="ring-label">
+          <div class="ring-pct" id="asyncConf">0%</div>
+          <div class="ring-sub">confidence</div>
+        </div>
+      </div>
+    </div>
+    <div class="prob-bars" id="asyncBars"></div>
+  </div>
+
+</div>
+</div>
+
+<!-- ═══════════════════════════════════════════════
+     PANEL 3 — STREAM / WEBSOCKET
+════════════════════════════════════════════════ -->
+<div class="panel" id="panel-stream">
+<div class="container">
+
+  <p class="section-desc">
+    Потоковый режим через WebSocket. Микрофон захватывает аудио, которое
+    конвертируется в PCM float32 mono 16 кГц и отправляется на сервер чанками.
+    Классификация выполняется в реальном времени на каждом чанке.
+  </p>
+
+  <div class="stats-row">
+    <div class="stat-box">
+      <div class="stat-val" id="wsChunks">0</div>
+      <div class="stat-key">чанков получено</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-val" id="wsDetections" style="color:var(--accent2)">0</div>
+      <div class="stat-key">обнаружений</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-val" id="wsLatency">—</div>
+      <div class="stat-key">задержка инференса</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-val" id="wsState" style="font-size:14px;color:var(--text-dim)">OFFLINE</div>
+      <div class="stat-key">состояние</div>
+    </div>
+  </div>
+
+  <div class="ws-layout">
+    <!-- LEFT: MIC + OSCILLOSCOPE -->
+    <div class="card">
+      <div class="card-title">Управление</div>
+      <div class="mic-control">
+        <button class="mic-btn" id="micBtn" title="Начать запись">🎙️</button>
+        <div class="mic-status" id="micStatus">Нажмите для начала записи</div>
+        <div class="session-info" id="wsSession"></div>
+      </div>
+      <canvas class="oscilloscope" id="oscilloscope"></canvas>
+
+      <div style="margin-top:16px">
+        <div class="card-title">Последнее предсказание</div>
+        <div id="wsLastClass" style="font-family:'Rajdhani',sans-serif;font-weight:700;font-size:26px;color:var(--text-mid);margin-bottom:6px">—</div>
+        <div class="prob-bars" id="wsBars"></div>
+      </div>
+    </div>
+
+    <!-- RIGHT: LIVE FEED -->
+    <div class="card">
+      <div class="card-title" style="justify-content:space-between">
+        Лента событий
+        <button class="btn btn-outline" style="padding:4px 12px;font-size:10px" id="clearFeed">Очистить</button>
+      </div>
+      <div class="live-feed" id="liveFeed">
+        <div class="feed-empty">
+          <span style="font-size:24px">📡</span>
+          <span>Ожидание подключения…</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</div>
+
+<!-- DETECTION FLASH -->
+<div class="detection-flash" id="detectionFlash">
+  <div class="flash-title"><span>⚠</span> ОБНАРУЖЕНО</div>
+  <div class="flash-class" id="flashClass">—</div>
+  <div class="flash-conf" id="flashConf">confidence: —</div>
+</div>
+
+<!-- ═══════════════════════════════════════════════
+     JAVASCRIPT
+════════════════════════════════════════════════ -->
+<script>
+const API = '';  // same origin — FastAPI отдаёт фронт и API
+
+/* ── Классы системы ── */
+const CLASS_LABELS = {
+  ambulance:       '🚑 Скорая помощь',
+  firetruck:       '🚒 Пожарная машина',
+  police:          '🚔 Полиция',
+  air_raid_siren:  '🚨 Сирена тревоги',
+  neutral:         '🔇 Нейтральный',
+  // background_noise:'🔇 Фоновый шум',
+};
+const EMERGENCY_CLASSES = new Set(['ambulance','firetruck','police','air_raid_siren']);
+
+/* ══════════════════════════════════════
+   TABS
+══════════════════════════════════════ */
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('panel-' + tab.dataset.tab).classList.add('active');
+  });
+});
+
+/* ══════════════════════════════════════
+   API HEALTH CHECK
+══════════════════════════════════════ */
+async function checkHealth() {
+  const dot = document.getElementById('apiDot');
+  const txt = document.getElementById('apiStatus');
+  try {
+    const r = await fetch(API + '/api/v1/health');
+    const d = await r.json();
+    if (d.model_loaded) {
+      dot.style.background = 'var(--green)';
+      dot.style.boxShadow = '0 0 6px var(--green)';
+      txt.textContent = 'API · модель загружена';
+    } else {
+      dot.style.background = 'var(--amber)';
+      dot.style.boxShadow = '0 0 6px var(--amber)';
+      txt.textContent = 'API · модель не загружена';
+    }
+  } catch {
+    dot.style.background = 'var(--accent)';
+    dot.style.boxShadow = '0 0 6px var(--accent)';
+    txt.textContent = 'API недоступен';
+  }
+}
+checkHealth();
+setInterval(checkHealth, 15000);
+
+/* ══════════════════════════════════════
+   HELPERS
+══════════════════════════════════════ */
+function renderRing(id, conf) {
+  const circumference = 2 * Math.PI * 45; // ≈ 283
+  const offset = circumference * (1 - conf);
+  document.getElementById(id).style.strokeDashoffset = offset;
+}
+
+function renderBars(containerId, probs, topClass) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = '';
+  const sorted = Object.entries(probs).sort((a,b) => b[1]-a[1]);
+  sorted.forEach(([cls, prob]) => {
+    const pct = (prob * 100).toFixed(1);
+    const isTop = cls === topClass;
+    container.innerHTML += `
+      <div class="prob-row">
+        <div class="prob-name">${CLASS_LABELS[cls] || cls}</div>
+        <div class="prob-track"><div class="prob-fill ${isTop?'top':''}" style="width:${pct}%"></div></div>
+        <div class="prob-val">${pct}%</div>
+      </div>`;
+  });
+}
+
+function renderResult(prefix, data) {
+  const cls = data.predicted_class || data.result?.predicted_class;
+  const conf = data.confidence ?? data.result?.confidence ?? 0;
+  const probs = data.probabilities ?? data.result?.probabilities ?? {};
+  const timeMs = data.inference_time_ms ?? data.result?.inference_time_ms;
+  const frames = data.num_frames ?? data.result?.num_frames;
+  const isAlert = EMERGENCY_CLASSES.has(cls);
+
+  document.getElementById(prefix+'Class').textContent = CLASS_LABELS[cls] || cls;
+  document.getElementById(prefix+'Conf').textContent = Math.round(conf*100)+'%';
+  renderRing(prefix+'Ring', conf);
+  renderBars(prefix+'Bars', probs, cls);
+
+  const alertEl = document.getElementById(prefix+'Alert');
+  alertEl.innerHTML = isAlert
+    ? '<div class="alert-badge alert"><span class="dot"></span>АВАРИЙНЫЙ СИГНАЛ</div>'
+    : '<div class="alert-badge safe"><span class="dot"></span>ФОНОВЫЙ ШУМ</div>';
+
+  if (timeMs !== undefined)
+    document.getElementById(prefix+'Time').textContent = timeMs + ' мс';
+  if (frames !== undefined && document.getElementById(prefix+'Frames'))
+    document.getElementById(prefix+'Frames').textContent = frames;
+
+  document.getElementById(prefix+'Result').classList.add('visible');
+}
+
+function showError(id, msg) {
+  const el = document.getElementById(id);
+  el.textContent = '⚠ ' + msg;
+  el.classList.add('visible');
+}
+function hideError(id) {
+  document.getElementById(id).classList.remove('visible');
+}
+
+/* ══════════════════════════════════════
+   DROP ZONE SETUP
+══════════════════════════════════════ */
+function setupDrop(dropId, inputId, filenameId, submitId) {
+  const drop = document.getElementById(dropId);
+  const inp  = document.getElementById(inputId);
+  const fn   = document.getElementById(filenameId);
+  const btn  = document.getElementById(submitId);
+
+  drop.addEventListener('click', () => inp.click());
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('drag-over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('drag-over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.classList.remove('drag-over');
+    if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+  });
+  inp.addEventListener('change', () => { if (inp.files[0]) setFile(inp.files[0]); });
+
+  function setFile(f) {
+    fn.textContent = '📎 ' + f.name + '  (' + (f.size/1024).toFixed(1) + ' КБ)';
+    fn.style.display = 'block';
+    btn.disabled = false;
+    inp._file = f;
+  }
+  return inp;
+}
+
+/* ══════════════════════════════════════
+   PANEL 1 — SYNC
+══════════════════════════════════════ */
+const syncInp = setupDrop('syncDrop','syncFile','syncFilename','syncSubmit');
+
+document.getElementById('syncClear').addEventListener('click', () => {
+  syncInp.value = ''; syncInp._file = null;
+  document.getElementById('syncFilename').style.display = 'none';
+  document.getElementById('syncSubmit').disabled = true;
+  document.getElementById('syncResult').classList.remove('visible');
+  hideError('syncError');
+});
+
+document.getElementById('syncSubmit').addEventListener('click', async () => {
+  const file = syncInp._file; if (!file) return;
+  const btn = document.getElementById('syncSubmit');
+  const loader = document.getElementById('syncLoader');
+
+  btn.disabled = true;
+  loader.classList.add('visible');
+  document.getElementById('syncResult').classList.remove('visible');
+  hideError('syncError');
+
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const r = await fetch(API + '/api/v1/classify', { method: 'POST', body: fd });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      throw new Error(e.detail || r.statusText);
+    }
+    const data = await r.json();
+    renderResult('sync', data);
+  } catch(e) {
+    showError('syncError', e.message);
+  } finally {
+    btn.disabled = false;
+    loader.classList.remove('visible');
+  }
+});
+
+/* ══════════════════════════════════════
+   PANEL 2 — ASYNC
+══════════════════════════════════════ */
+const asyncInp = setupDrop('asyncDrop','asyncFile','asyncFilename','asyncSubmit');
+let pollTimer = null;
+
+document.getElementById('asyncClear').addEventListener('click', () => {
+  asyncInp.value = ''; asyncInp._file = null;
+  document.getElementById('asyncFilename').style.display = 'none';
+  document.getElementById('asyncSubmit').disabled = true;
+  document.getElementById('asyncResult').classList.remove('visible');
+  document.getElementById('taskInfo').classList.remove('visible');
+  hideError('asyncError');
+  if (pollTimer) clearInterval(pollTimer);
+});
+
+function setTaskStatus(status) {
+  const badge = document.getElementById('taskStatusBadge');
+  const map = {
+    pending:    ['PENDING',    'status-pending'],
+    processing: ['PROCESSING', 'status-processing'],
+    done:       ['DONE',       'status-done'],
+    error:      ['ERROR',      'status-error'],
+  };
+  const [label, cls] = map[status] || [status.toUpperCase(), 'status-pending'];
+  badge.innerHTML = `<span class="task-status-badge ${cls}">${label}</span>`;
+}
+
+document.getElementById('asyncSubmit').addEventListener('click', async () => {
+  const file = asyncInp._file; if (!file) return;
+  const btn = document.getElementById('asyncSubmit');
+  const loader = document.getElementById('asyncLoader');
+  const loaderTxt = document.getElementById('asyncLoaderText');
+
+  btn.disabled = true;
+  loader.classList.add('visible');
+  loaderTxt.textContent = 'Отправка задачи…';
+  document.getElementById('asyncResult').classList.remove('visible');
+  document.getElementById('taskInfo').classList.remove('visible');
+  hideError('asyncError');
+  if (pollTimer) clearInterval(pollTimer);
+
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const r = await fetch(API + '/api/v1/classify/async', { method: 'POST', body: fd });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      throw new Error(e.detail || r.statusText);
+    }
+    const data = await r.json();
+    document.getElementById('taskId').textContent = data.task_id;
+    document.getElementById('taskReqId').textContent = data.request_id;
+    setTaskStatus('pending');
+    document.getElementById('taskInfo').classList.add('visible');
+    loader.classList.remove('visible');
+
+    // Polling
+    pollTimer = setInterval(async () => {
+      try {
+        const pr = await fetch(API + '/api/v1/classify/result/' + data.task_id);
+        const pd = await pr.json();
+        setTaskStatus(pd.status);
+
+        if (pd.status === 'done') {
+          clearInterval(pollTimer);
+          btn.disabled = false;
+          renderResult('async', pd.result || pd);
+        } else if (pd.status === 'error') {
+          clearInterval(pollTimer);
+          btn.disabled = false;
+          showError('asyncError', pd.detail || 'Ошибка выполнения задачи');
+        }
+      } catch { /* продолжаем поллинг */ }
+    }, 1000);
+
+  } catch(e) {
+    loader.classList.remove('visible');
+    btn.disabled = false;
+    showError('asyncError', e.message);
+  }
+});
+
+/* ══════════════════════════════════════
+   PANEL 3 — WEBSOCKET + MICROPHONE
+══════════════════════════════════════ */
+let ws = null;
+let audioCtx = null;
+let processor = null;
+let sourceNode = null;
+let micStream = null;
+let wsStats = { chunks: 0, detections: 0 };
+let allClasses = ['ambulance','firetruck','police','air_raid_siren','neutral'];
+
+const CHUNK_SAMPLES = 8000;
+const TARGET_SR = 16000;
+
+// Oscilloscope
+const canvas = document.getElementById('oscilloscope');
+const ctx2d = canvas.getContext('2d');
+let oscData = new Float32Array(256);
+
+function drawOscilloscope() {
+  const W = canvas.offsetWidth, H = canvas.offsetHeight;
+  canvas.width = W; canvas.height = H;
+  ctx2d.clearRect(0, 0, W, H);
+  ctx2d.strokeStyle = 'rgba(232,64,12,0.7)';
+  ctx2d.lineWidth = 1.5;
+  ctx2d.shadowBlur = 6;
+  ctx2d.shadowColor = 'rgba(232,64,12,0.5)';
+  ctx2d.beginPath();
+  const step = W / oscData.length;
+  for (let i = 0; i < oscData.length; i++) {
+    const x = i * step;
+    const y = H/2 + oscData[i] * H/2 * 0.85;
+    i === 0 ? ctx2d.moveTo(x, y) : ctx2d.lineTo(x, y);
+  }
+  ctx2d.stroke();
+  requestAnimationFrame(drawOscilloscope);
+}
+drawOscilloscope();
+
+function connectWS() {
+  const wsUrl = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws/stream';
+  ws = new WebSocket(wsUrl);
+  document.getElementById('wsState').textContent = 'CONNECTING';
+  document.getElementById('wsState').style.color = 'var(--amber)';
+
+  ws.onopen = () => {
+    document.getElementById('wsState').textContent = 'CONNECTED';
+    document.getElementById('wsState').style.color = 'var(--green)';
+  };
+
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+
+    if (msg.event === 'connected') {
+      document.getElementById('wsSession').textContent = 'session: ' + msg.session_id.slice(0,8) + '…';
+      if (msg.classes) allClasses = msg.classes;
+      clearFeedEmpty();
+      return;
+    }
+
+    if (msg.event === 'result') {
+      wsStats.chunks++;
+      document.getElementById('wsChunks').textContent = wsStats.chunks;
+      document.getElementById('wsLatency').textContent = msg.inference_time_ms + ' мс';
+
+      // Update last prediction
+      document.getElementById('wsLastClass').textContent = CLASS_LABELS[msg.predicted_class] || msg.predicted_class;
+      document.getElementById('wsLastClass').style.color =
+        EMERGENCY_CLASSES.has(msg.predicted_class) ? 'var(--accent2)' : 'var(--text-mid)';
+      renderBars('wsBars', msg.probabilities, msg.predicted_class);
+
+      addFeedItem(msg);
+    }
+
+    if (msg.event === 'detection') {
+      wsStats.detections++;
+      document.getElementById('wsDetections').textContent = wsStats.detections;
+      showDetectionFlash(msg.class, msg.confidence);
+      addDetectionItem(msg);
+    }
+
+    if (msg.event === 'error') {
+      addErrorItem(msg.detail);
+    }
+  };
+
+  ws.onclose = () => {
+    document.getElementById('wsState').textContent = 'OFFLINE';
+    document.getElementById('wsState').style.color = 'var(--text-dim)';
+    document.getElementById('wsSession').textContent = '';
+  };
+
+  ws.onerror = () => {
+    document.getElementById('wsState').textContent = 'ERROR';
+    document.getElementById('wsState').style.color = 'var(--accent)';
+  };
+}
+
+function disconnectWS() {
+  if (ws) { ws.close(); ws = null; }
+}
+
+/* Microphone → PCM float32 → WebSocket */
+async function startMic() {
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  } catch(e) {
+    alert('Нет доступа к микрофону: ' + e.message);
+    return false;
+  }
+
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: TARGET_SR });
+  await audioCtx.resume();
+  sourceNode = audioCtx.createMediaStreamSource(micStream);
+
+  const bufferSize = 4096;
+  processor = audioCtx.createScriptProcessor(bufferSize, 1, 1);
+
+  let accumulator = new Float32Array(0);
+
+  processor.onaudioprocess = (e) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const input = e.inputBuffer.getChannelData(0);
+
+    // Update oscilloscope with recent samples
+    oscData = new Float32Array(input.slice(0, 256));
+
+    // Accumulate samples
+    const combined = new Float32Array(accumulator.length + input.length);
+    combined.set(accumulator);
+    combined.set(input, accumulator.length);
+    accumulator = combined;
+
+    // Send full chunks
+    while (accumulator.length >= CHUNK_SAMPLES) {
+      const chunk = accumulator.slice(0, CHUNK_SAMPLES);
+      accumulator = accumulator.slice(CHUNK_SAMPLES);
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(chunk.buffer);
+      }
+    }
+  };
+
+  sourceNode.connect(processor);
+  processor.connect(audioCtx.destination);
+  return true;
+}
+
+function stopMic() {
+  if (processor) { processor.disconnect(); processor = null; }
+  if (sourceNode) { sourceNode.disconnect(); sourceNode = null; }
+  if (audioCtx) { audioCtx.close(); audioCtx = null; }
+  if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  oscData = new Float32Array(256);
+}
+
+let isRecording = false;
+
+document.getElementById('micBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('micBtn');
+  const status = document.getElementById('micStatus');
+
+  if (!isRecording) {
+    connectWS();
+    // Wait a moment for WS to open before starting mic
+    await new Promise(r => setTimeout(r, 500));
+    const ok = await startMic();
+    if (!ok) { disconnectWS(); return; }
+
+    isRecording = true;
+    btn.classList.add('recording');
+    btn.textContent = '⏹';
+    status.textContent = 'Запись идёт…';
+    status.classList.add('active');
+    wsStats = { chunks: 0, detections: 0 };
+    document.getElementById('wsChunks').textContent = '0';
+    document.getElementById('wsDetections').textContent = '0';
+    document.getElementById('wsLatency').textContent = '—';
+  } else {
+    stopMic();
+    disconnectWS();
+    isRecording = false;
+    btn.classList.remove('recording');
+    btn.textContent = '🎙️';
+    status.textContent = 'Нажмите для начала записи';
+    status.classList.remove('active');
+    document.getElementById('wsLastClass').textContent = '—';
+    document.getElementById('wsLastClass').style.color = 'var(--text-mid)';
+    document.getElementById('wsBars').innerHTML = '';
+  }
+});
+
+/* Feed */
+function clearFeedEmpty() {
+  const feed = document.getElementById('liveFeed');
+  const empty = feed.querySelector('.feed-empty');
+  if (empty) empty.remove();
+}
+
+function addFeedItem(msg) {
+  const feed = document.getElementById('liveFeed');
+  clearFeedEmpty();
+
+  const probs = msg.probabilities || {};
+  const topClass = msg.predicted_class;
+
+  // Only keep last 60 items
+  while (feed.children.length >= 60) feed.removeChild(feed.firstChild);
+
+  const div = document.createElement('div');
+  div.className = 'feed-item';
+  const conf = (msg.confidence * 100).toFixed(0);
+  const time = new Date().toLocaleTimeString('ru-RU', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+
+  // Mini bar chart
+  const barsHtml = allClasses.map(cls => {
+    const h = Math.round((probs[cls] || 0) * 26);
+    const isTop = cls === topClass;
+    return `<div class="feed-bar ${isTop?'active':''}" style="height:${Math.max(h,2)}px" title="${cls}: ${((probs[cls]||0)*100).toFixed(1)}%">
+      <span class="feed-bar-label">${cls.slice(0,4)}</span>
+    </div>`;
+  }).join('');
+
+  div.innerHTML = `
+    <div class="feed-header">
+      <span class="feed-event" style="color:${EMERGENCY_CLASSES.has(topClass)?'var(--accent2)':'var(--text-mid)'}">
+        ${CLASS_LABELS[topClass] || topClass}
+      </span>
+      <span class="feed-time">${time}</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;margin-top:8px">
+      <div class="feed-bars" style="flex:1;padding-bottom:18px">${barsHtml}</div>
+      <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-dim);flex-shrink:0">${conf}%</span>
+    </div>`;
+
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function addDetectionItem(msg) {
+  const feed = document.getElementById('liveFeed');
+  clearFeedEmpty();
+  const div = document.createElement('div');
+  div.className = 'feed-item detection';
+  const time = new Date().toLocaleTimeString('ru-RU', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  div.innerHTML = `
+    <div class="feed-header">
+      <span class="feed-event" style="color:var(--accent2)">⚠ ОБНАРУЖЕНИЕ: ${CLASS_LABELS[msg.class] || msg.class}</span>
+      <span class="feed-time">${time}</span>
+    </div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text-dim);margin-top:6px">
+      confidence: ${(msg.confidence*100).toFixed(1)}% &nbsp;·&nbsp; frame: ${msg.frame_idx}
+    </div>`;
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function addErrorItem(detail) {
+  const feed = document.getElementById('liveFeed');
+  clearFeedEmpty();
+  const div = document.createElement('div');
+  div.className = 'feed-item';
+  div.style.borderColor = 'rgba(232,64,12,0.3)';
+  const time = new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  div.innerHTML = `<div class="feed-header">
+    <span class="feed-event" style="color:var(--accent)">⚠ Ошибка</span>
+    <span class="feed-time">${time}</span></div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text-dim);margin-top:4px">${detail}</div>`;
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+document.getElementById('clearFeed').addEventListener('click', () => {
+  document.getElementById('liveFeed').innerHTML =
+    '<div class="feed-empty"><span style="font-size:24px">📡</span><span>Лента очищена</span></div>';
+});
+
+/* Detection flash */
+let flashTimer = null;
+function showDetectionFlash(cls, conf) {
+  const el = document.getElementById('detectionFlash');
+  document.getElementById('flashClass').textContent = CLASS_LABELS[cls] || cls;
+  document.getElementById('flashConf').textContent = 'confidence: ' + (conf*100).toFixed(1) + '%';
+  el.classList.add('show');
+  if (flashTimer) clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => el.classList.remove('show'), 5000);
+}
+document.getElementById('detectionFlash').addEventListener('click', () => {
+  document.getElementById('detectionFlash').classList.remove('show');
+});
+</script>
+</body>
+</html>
