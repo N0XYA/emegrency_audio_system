@@ -12,6 +12,7 @@ import time
 from typing import Any, Dict
 
 from celery import Celery
+from celery.exceptions import Retry
 
 from app.config import STORAGE_CONFIG
 
@@ -34,12 +35,39 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     task_track_started=True,
-    task_acks_late=True,                    # подтверждение после выполнения
-    worker_prefetch_multiplier=1,           # один таск за раз (GPU)
-    task_soft_time_limit=30,               # мягкий лимит 30 с
-    task_time_limit=60,                    # жёсткий лимит 60 с
-    result_expires=3600,                   # TTL результата в backend
+    task_acks_late=True,                 # подтверждение после выполнения
+    worker_prefetch_multiplier=1,        # один таск за раз (GPU)
+    task_soft_time_limit=30,             # мягкий лимит 30 с
+    task_time_limit=60,                  # жёсткий лимит 60 с
+    result_expires=3600,                 # TTL результата в backend
+    # Явно указываем, где искать задачи, чтобы воркер их зарегистрировал
+    imports=("app.workers.celery_app",),
 )
+
+
+# ---------------------------------------------------------------------------
+# Вспомогательная функция: инициализация модели в воркере
+# ---------------------------------------------------------------------------
+
+def _ensure_model_ready() -> None:
+    """
+    Инициализирует ModelManager если он ещё не готов.
+
+    В воркере Celery принудительно используется CPU.
+    MPS (Apple Metal) несовместим с fork-based пулом процессов:
+    Metal-контекст не переживает fork() и вызывает SIGABRT в дочернем процессе.
+
+    Бросает исключение если модель не найдена —
+    задача уйдёт в FAILURE с понятным сообщением вместо зависания в PENDING.
+    """
+    import torch
+    from app.modules.inference import model_manager
+
+    if model_manager.is_ready:
+        return
+
+    # MPS падает при fork — всегда CPU в воркере
+    model_manager.initialize(device=torch.device("cpu"))
 
 
 # ---------------------------------------------------------------------------
@@ -47,7 +75,7 @@ celery_app.conf.update(
 # ---------------------------------------------------------------------------
 
 @celery_app.task(
-    name="tasks.classify_file",
+    name="app.workers.celery_app.classify_file_task",
     bind=True,
     max_retries=2,
     default_retry_delay=1,
@@ -63,13 +91,10 @@ def classify_file_task(self, file_bytes_hex: str, request_id: str) -> Dict[str, 
     Returns:
         dict с результатом классификации.
     """
-    # Импорты внутри задачи — воркер может стартовать без GPU
-    from app.modules.inference import inference_engine, model_manager
-    from app.modules.postprocessing import aggregate_batch
+    from app.modules.inference import inference_engine
 
     try:
-        if not model_manager.is_ready:
-            model_manager.initialize()
+        _ensure_model_ready()
 
         file_bytes = bytes.fromhex(file_bytes_hex)
 
@@ -87,8 +112,10 @@ def classify_file_task(self, file_bytes_hex: str, request_id: str) -> Dict[str, 
         )
         return result
 
+    except Retry:
+        raise
     except Exception as exc:
-        logger.error(f"classify_file_task ошибка: {exc}")
+        logger.error(f"classify_file_task ошибка [{request_id}]: {exc}", exc_info=True)
         raise self.retry(exc=exc)
 
 
@@ -97,7 +124,7 @@ def classify_file_task(self, file_bytes_hex: str, request_id: str) -> Dict[str, 
 # ---------------------------------------------------------------------------
 
 @celery_app.task(
-    name="tasks.classify_segment",
+    name="app.workers.celery_app.classify_segment_task",
     bind=True,
     max_retries=1,
 )
@@ -114,11 +141,10 @@ def classify_segment_task(
         session_id: идентификатор WebSocket-сессии.
     """
     import numpy as np
-    from app.modules.inference import inference_engine, model_manager
+    from app.modules.inference import inference_engine
 
     try:
-        if not model_manager.is_ready:
-            model_manager.initialize()
+        _ensure_model_ready()
 
         chunk = np.frombuffer(bytes.fromhex(chunk_hex), dtype=np.float32)
 
@@ -131,6 +157,8 @@ def classify_segment_task(
         result["inference_time_ms"] = round(elapsed_ms, 2)
         return result
 
+    except Retry:
+        raise
     except Exception as exc:
-        logger.error(f"classify_segment_task ошибка ({session_id}): {exc}")
+        logger.error(f"classify_segment_task ошибка [{session_id}]: {exc}", exc_info=True)
         raise self.retry(exc=exc)

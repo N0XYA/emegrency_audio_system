@@ -148,7 +148,8 @@ def save_thresholds(thresholds: dict[str, float], path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def evaluate(data_dir: Path, model_path: Path) -> None:
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
     logger.info(f"Загрузка модели: {model_path}")
     model = EmergencyAudioClassifier.load(model_path, device=device)

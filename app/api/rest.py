@@ -183,7 +183,7 @@ async def classify_async(
     Возвращает task_id немедленно. Результат можно получить через
     GET /classify/result/{task_id}.
     """
-    from app.workers.celery_app import classify_file_task
+    from app.workers.celery_app import celery_app as _celery
 
     validate_file(file)
     file_bytes = await file.read()
@@ -196,8 +196,13 @@ async def classify_async(
         client_ip=client_ip,
     )
 
-    # Передаём байты через hex (JSON-сериализуемо)
-    task = classify_file_task.delay(file_bytes.hex(), request_id)
+    # Передаём байты через hex (JSON-сериализуемо).
+    # Используем send_task по полному имени — задача надёжно маршрутизируется
+    # к воркеру вне зависимости от того, зарегистрирована ли она в текущем процессе.
+    task = _celery.send_task(
+        "app.workers.celery_app.classify_file_task",
+        args=[file_bytes.hex(), request_id],
+    )
 
     return AsyncTaskResponse(task_id=task.id, request_id=request_id)
 

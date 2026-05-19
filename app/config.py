@@ -28,8 +28,8 @@ CLASSES: List[str] = [
     "ambulance",
     "firetruck",
     "police",
-    # "air_raid_siren",
-    "traffic",
+    "air_raid_siren",
+    "neutral",
 ]
 
 NUM_CLASSES: int = len(CLASSES)

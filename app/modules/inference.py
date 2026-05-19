@@ -28,10 +28,6 @@ from app.modules.preprocessing import (
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Менеджер модели (Singleton)
-# ---------------------------------------------------------------------------
-
 class ModelManager:
     """
     Загружает модель один раз при старте сервиса и хранит её в памяти.
@@ -56,7 +52,6 @@ class ModelManager:
             return
 
         if device is None:
-            # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
         self.device = device
 
@@ -72,7 +67,7 @@ class ModelManager:
         logger.info(f"Загрузка модели с {model_path} на {device}...")
         t0 = time.perf_counter()
         self.model = EmergencyAudioClassifier.load(model_path, device=device)
-        self.model = self.model.to(device) 
+        self.model = self.model.to(device)
         self.model.eval()
         elapsed = time.perf_counter() - t0
         logger.info(f"Модель загружена за {elapsed:.2f} с")

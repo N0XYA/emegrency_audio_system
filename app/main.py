@@ -1,10 +1,3 @@
-"""
-app/main.py — Точка входа FastAPI-приложения.
-
-Запуск:
-    uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
-"""
-
 from __future__ import annotations
 
 import logging
@@ -12,6 +5,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from app.config import SERVER_CONFIG, TRAINING_CONFIG
 from app.models.database import init_db
@@ -28,29 +23,21 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Lifespan: инициализация и завершение
-# ---------------------------------------------------------------------------
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # --- Startup ---
     logger.info("Запуск сервиса...")
 
-    # 1. Инициализация БД
     try:
         await init_db()
         logger.info("PostgreSQL: схема инициализирована.")
     except Exception as e:
         logger.warning(f"PostgreSQL недоступен: {e}")
 
-    # 2. Подключение Redis
     try:
         await redis_storage.connect()
     except Exception as e:
         logger.warning(f"Redis недоступен: {e}")
 
-    # 3. Загрузка модели
     try:
         model_manager.initialize(model_path=TRAINING_CONFIG.best_model_path, device="mps")
         model_loaded.set(1)
@@ -63,7 +50,6 @@ async def lifespan(app: FastAPI):
         )
         model_loaded.set(0)
 
-    # 4. Запуск Prometheus
     try:
         start_metrics_server()
         logger.info(f"Prometheus метрики: http://0.0.0.0:{8001}/metrics")
@@ -74,7 +60,6 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # --- Shutdown ---
     logger.info("Остановка сервиса...")
     try:
         await redis_storage.disconnect()
@@ -83,10 +68,6 @@ async def lifespan(app: FastAPI):
     model_loaded.set(0)
     logger.info("Сервис остановлен.")
 
-
-# ---------------------------------------------------------------------------
-# FastAPI приложение
-# ---------------------------------------------------------------------------
 
 app = FastAPI(
     title="Intelligent Emergency Audio Recognition System",
@@ -111,12 +92,10 @@ app.add_middleware(
 app.include_router(rest_router, prefix="/api/v1", tags=["Classification"])
 app.include_router(ws_router, tags=["Streaming"])
 
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
-@app.get("/", tags=["Root"])
-async def root():
-    return {
-        "service": "Emergency Audio Recognition",
-        "version": "1.0.0",
-        "docs": "/docs",
-        "health": "/api/v1/health",
-    }
+
+@app.get("/", tags=["Frontend"], include_in_schema=False)
+async def frontend():
+    index = "static/index.html"
+    return FileResponse(str(index))
