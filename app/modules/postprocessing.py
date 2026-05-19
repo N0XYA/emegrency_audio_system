@@ -23,6 +23,10 @@ from app.config import CLASSES, IDX_TO_CLASS, NUM_CLASSES, POSTPROCESSING_CONFIG
 
 logger = logging.getLogger(__name__)
 
+# Аварийные классы — те, по которым выдаются события обнаружения.
+# Всё, что не входит сюда (например, «neutral»), не порождает алерт.
+EMERGENCY_CLASSES = {"ambulance", "firetruck", "police", "air_raid_siren"}
+
 
 # ---------------------------------------------------------------------------
 # Буфер скользящего среднего
@@ -85,7 +89,7 @@ class ThresholdComparator:
         Возвращает (class_name, probability) если сглаженная вероятность
         хотя бы одного аварийного класса превышает порог.
 
-        Фоновый шум не генерирует событие обнаружения.
+        Нейтральный класс (фоновый шум) не генерирует событие обнаружения.
         Если несколько классов превышают порог — возвращается наиболее вероятный.
 
         Returns:
@@ -95,7 +99,11 @@ class ThresholdComparator:
         best_prob: float = -1.0
 
         for i, class_name in enumerate(CLASSES):
-            if class_name == "background_noise":
+            # Пропускаем все «не-аварийные» классы (neutral / background_noise).
+            # Раньше тут было жёстко прописано "background_noise", а реальный
+            # класс называется "neutral" — из-за этого нейтральные предсказания
+            # могли проходить и выдаваться как события обнаружения.
+            if class_name not in EMERGENCY_CLASSES:
                 continue
             prob = float(smoothed_probs[i])
             theta = self.thresholds.get(class_name, 0.5)

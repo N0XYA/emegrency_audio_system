@@ -49,6 +49,14 @@ class AudioConfig:
     peak_norm_coeff: float = 0.99
     noise_estimation_samples: int = 8_000
     noise_suppression_alpha: float = 1.0
+    # Нижний порог пика для нормализации: чанки тише этого
+    # не усиливаются (иначе шум микрофона раздувается в 100-1000×
+    # и модель видит «громкий шум» вместо тишины).
+    streaming_min_peak: float = 0.02
+    # Коэффициент затухания «бегущего пика» по сессии (потоковый режим).
+    # Один чанк = hop_length_seg секунд. decay=0.92 ⇒ пик падает вдвое
+    # примерно за 8 чанков ≈ 4 секунды.
+    streaming_peak_decay: float = 0.92
 
     @property
     def segment_samples(self) -> int:
@@ -151,12 +159,15 @@ TRAINING_CONFIG = TrainingConfig()
 @dataclass
 class PostprocessingConfig:
     smoothing_window: int = 3
+    # Ключи должны точно совпадать с CLASSES (без суффикса _siren).
+    # Класс «neutral» здесь нужен только для полноты — постобработка его
+    # игнорирует и никогда не выдаёт как событие.
     default_thresholds: Dict[str, float] = field(default_factory=lambda: {
-        "ambulance_siren":  0.5,
-        "firetruck_siren":  0.5,
-        "police_siren":     0.5,
-        "air_raid_siren":   0.5,
-        "background_noise": 0.5,
+        "ambulance":      0.45,
+        "firetruck":      0.45,
+        "police":         0.45,
+        "air_raid_siren": 0.45,
+        "neutral":        0.5,
     })
     holdoff_seconds: float = 5.0
     thresholds_path: Path = CHECKPOINTS_DIR / "thresholds.json"

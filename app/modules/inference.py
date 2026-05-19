@@ -28,15 +28,13 @@ from app.modules.model import EmergencyAudioClassifier
 from app.modules.preprocessing import (
     get_normalizer, preprocess_file, preprocess_chunk,
 )
+from app.modules.postprocessing import EMERGENCY_CLASSES
 
 logger = logging.getLogger(__name__)
 
 # Порог уверенности: если ни один аварийный класс не превышает его,
 # результат считается "нейтральным / фоновый шум"
 CONFIDENCE_THRESHOLD = 0.45
-
-# Классы, которые считаются аварийными (не нейтральными)
-EMERGENCY_CLASSES = {"ambulance", "firetruck", "police", "air_raid_siren"}
 
 
 # ---------------------------------------------------------------------------
@@ -209,12 +207,23 @@ class InferenceEngine:
     # Потоковый режим: один сегмент
     # ------------------------------------------------------------------
 
-    def infer_segment(self, chunk: np.ndarray) -> ClassificationResult:
+    def infer_segment(
+        self,
+        chunk: np.ndarray,
+        peak_override: Optional[float] = None,
+    ) -> ClassificationResult:
         """
         Инференс одного чанка (потоковый режим).
-        chunk: [segment_samples] float32, mono 16 кГц
+
+        Args:
+            chunk:         [segment_samples] float32, mono 16 кГц
+            peak_override: пик для нормализации (см. preprocess_chunk).
+                           В потоковом режиме сессия передаёт сюда
+                           «бегущий пик» по последним нескольким секундам,
+                           чтобы амплитудный масштаб совпадал с обучением
+                           (где нормализация была по всему файлу).
         """
-        mel   = preprocess_chunk(chunk, normalize=True)
+        mel   = preprocess_chunk(chunk, normalize=True, peak_override=peak_override)
         probs = self._forward_batch([mel])
         return ClassificationResult(probs[0])
 

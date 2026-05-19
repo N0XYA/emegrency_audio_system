@@ -18,6 +18,7 @@ app/api/websocket.py — WebSocket контроллер для потоково�
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -55,7 +56,15 @@ class SessionManager:
         state = {
             "session_id": session_id,
             "ring_buffer": np.zeros(AUDIO_CONFIG.segment_samples, dtype=np.float32),
+            # Сколько реальных (не-нулевых) сэмплов уже накоплено в буфере.
+            # Пока буфер не заполнен полностью — инференс пропускаем,
+            # иначе модель видит «половина тишины + половина аудио»
+            # и предсказание для первой пачки систематически ломается.
             "buffer_fill": 0,
+            # «Бегущий пик» по сессии: max{decayed_prev_peak, current_chunk_peak}.
+            # Используется для нормализации, чтобы амплитудный масштаб
+            # совпадал с обучением (где нормализация была по всему файлу).
+            "running_peak": 0.0,
             "aggregator": DecisionAggregator(session_id=session_id),
             "chunks_received": 0,
             "detections": 0,
@@ -152,6 +161,8 @@ async def websocket_stream(websocket: WebSocket):
                 if data.get("type") == "reset":
                     state["aggregator"].reset()
                     state["ring_buffer"] = np.zeros(AUDIO_CONFIG.segment_samples, dtype=np.float32)
+                    state["buffer_fill"] = 0
+                    state["running_peak"] = 0.0
                     await websocket.send_json({"event": "reset_ok"})
                     continue
 
@@ -174,9 +185,24 @@ async def websocket_stream(websocket: WebSocket):
                     })
                     continue
 
-                # Обновляем кольцевой буфер
+                # Обновляем кольцевой буфер и счётчик заполнения
                 state["ring_buffer"] = update_ring_buffer(state["ring_buffer"], chunk)
+                state["buffer_fill"] = min(
+                    state["buffer_fill"] + len(chunk),
+                    AUDIO_CONFIG.segment_samples,
+                )
                 state["chunks_received"] += 1
+
+                # Обновляем «бегущий пик» по сессии:
+                #   peak_t = max(peak_{t-1} * decay, |new_chunk|.max())
+                # Это даёт длинный контекст для нормализации (несколько секунд)
+                # вместо одиночного 1-секундного окна, что приближает поведение
+                # к тренировочной нормализации по всему файлу.
+                chunk_peak = float(np.abs(chunk).max())
+                state["running_peak"] = max(
+                    state["running_peak"] * AUDIO_CONFIG.streaming_peak_decay,
+                    chunk_peak,
+                )
 
                 # Инференс на текущем содержимом буфера
                 if not model_manager.is_ready:
@@ -186,9 +212,24 @@ async def websocket_stream(websocket: WebSocket):
                     })
                     continue
 
+                # Пропускаем инференс, пока буфер не заполнен реальными данными.
+                # Иначе первая пачка предсказаний делается по «половина тишины +
+                # половина аудио» и почти всегда классифицируется как шум,
+                # портит сглаживание агрегатора и задерживает первое срабатывание.
+                if state["buffer_fill"] < AUDIO_CONFIG.segment_samples:
+                    continue
+
                 try:
                     t0 = time.perf_counter()
-                    result_obj = inference_engine.infer_segment(state["ring_buffer"])
+                    # Тяжёлый CPU/GPU-инференс выполняется в отдельном потоке,
+                    # чтобы не блокировать event loop (раньше это вешало
+                    # обработку входящих фреймов и других WS-соединений).
+                    peak_for_norm = state["running_peak"]
+                    result_obj = await asyncio.to_thread(
+                        inference_engine.infer_segment,
+                        state["ring_buffer"],
+                        peak_for_norm,
+                    )
                     elapsed_ms = (time.perf_counter() - t0) * 1000
 
                     probs_np = result_obj.probabilities

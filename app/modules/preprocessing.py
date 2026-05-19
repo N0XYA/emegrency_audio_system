@@ -72,13 +72,30 @@ def resample_and_mono(waveform: torch.Tensor, sr: int) -> torch.Tensor:
     return waveform  # [1, N]
 
 
-def peak_normalize(waveform: torch.Tensor) -> torch.Tensor:
+def peak_normalize(
+    waveform: torch.Tensor,
+    min_peak: float = 0.0,
+    override_peak: Optional[float] = None,
+) -> torch.Tensor:
     """
-    Пиковая нормализация: x_norm = 0.99 * x / max|x|.
-    Если сигнал нулевой — возвращает без изменений.
+    Пиковая нормализация: x_norm = 0.99 * x / peak.
+
+    Args:
+        waveform:     [1, N] аудиосигнал
+        min_peak:     если фактический пик меньше min_peak — сигнал не масштабируется
+                      (защищает от усиления шума микрофона в 100-1000 раз в тишине).
+        override_peak: если задан — используется вместо max|waveform|. Применяется
+                      в потоковом режиме, где сессия поддерживает «бегущий пик»
+                      по последним нескольким секундам, чтобы приблизиться
+                      к нормализации по файлу из обучения.
     """
-    peak = waveform.abs().max()
-    if peak > 0:
+    if override_peak is not None:
+        peak = float(override_peak)
+    else:
+        peak = float(waveform.abs().max())
+
+    effective_floor = max(min_peak, 1e-8)
+    if peak >= effective_floor:
         waveform = AUDIO_CONFIG.peak_norm_coeff * waveform / peak
     return waveform
 
@@ -186,6 +203,29 @@ def segment_signal(waveform: torch.Tensor) -> List[torch.Tensor]:
     return segments
 
 
+# Кэш MelSpectrogram-трансформа (per-device): создаётся один раз и переиспользуется.
+# Раньше трансформ пересоздавался на каждый вызов compute_mel_spectrogram —
+# это дорого, особенно при потоковом инференсе (2 раза в секунду).
+_mel_transform_cache: dict = {}
+
+
+def _get_mel_transform(device: torch.device) -> T.MelSpectrogram:
+    key = str(device)
+    if key not in _mel_transform_cache:
+        cfg = MEL_CONFIG
+        _mel_transform_cache[key] = T.MelSpectrogram(
+            sample_rate=AUDIO_CONFIG.sample_rate,
+            n_fft=cfg.n_fft,
+            hop_length=cfg.hop_length,
+            n_mels=cfg.n_mels,
+            f_min=cfg.f_min,
+            f_max=cfg.f_max,
+            window_fn=torch.hann_window,
+            power=2.0,
+        ).to(device)
+    return _mel_transform_cache[key]
+
+
 def compute_mel_spectrogram(segment: torch.Tensor) -> torch.Tensor:
     """
     Вычисляет логарифмическую мел-спектрограмму для фрейма [1, seg_len].
@@ -193,18 +233,7 @@ def compute_mel_spectrogram(segment: torch.Tensor) -> torch.Tensor:
     Возвращает тензор [3, 128, 32] (реплицировано по 3 каналам).
     """
     cfg = MEL_CONFIG
-    sr = AUDIO_CONFIG.sample_rate
-
-    mel_transform = T.MelSpectrogram(
-        sample_rate=sr,
-        n_fft=cfg.n_fft,
-        hop_length=cfg.hop_length,
-        n_mels=cfg.n_mels,
-        f_min=cfg.f_min,
-        f_max=cfg.f_max,
-        window_fn=torch.hann_window,
-        power=2.0,
-    )
+    mel_transform = _get_mel_transform(segment.device)
 
     mel = mel_transform(segment)          # [1, n_mels, T]
     mel = torch.log(mel + cfg.eps)        # логарифмирование
@@ -330,19 +359,32 @@ def preprocess_file(
     return mel_segments
 
 
-def preprocess_chunk(chunk: np.ndarray, normalize: bool = True) -> torch.Tensor:
+def preprocess_chunk(
+    chunk: np.ndarray,
+    normalize: bool = True,
+    peak_override: Optional[float] = None,
+) -> torch.Tensor:
     """
     Предобработка одного чанка из потокового буфера (numpy float32, mono 16 кГц).
 
     Args:
-        chunk:     [segment_samples] float32
-        normalize: стандартизация
+        chunk:         [segment_samples] float32
+        normalize:     стандартизация по сохранённым μ/σ
+        peak_override: если задан — используется как пик при нормализации
+                       (потоковый режим передаёт сюда «бегущий пик» сессии).
+                       Если None — берётся пик самого чанка с защитным
+                       нижним порогом (см. AudioConfig.streaming_min_peak),
+                       чтобы тишина не раздувалась до уровня сирены.
 
     Returns:
         Тензор [3, 128, 32]
     """
     waveform = torch.from_numpy(chunk).float().unsqueeze(0)  # [1, N]
-    waveform = peak_normalize(waveform)
+    waveform = peak_normalize(
+        waveform,
+        min_peak=AUDIO_CONFIG.streaming_min_peak,
+        override_peak=peak_override,
+    )
     mel = compute_mel_spectrogram(waveform)
     if normalize and _normalizer._loaded:
         mel = _normalizer.transform(mel)

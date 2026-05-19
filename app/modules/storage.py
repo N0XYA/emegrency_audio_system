@@ -173,6 +173,9 @@ class PostgresStorage:
         """
         Сохраняет результат классификации и помечает запрос как выполненный.
         """
+        # Импорт здесь, чтобы избежать циклической зависимости storage ↔ inference.
+        from app.modules.inference import EMERGENCY_CLASSES
+
         async with await self._get_session() as session:
             result = ClassificationResult(
                 id=uuid.uuid4(),
@@ -182,7 +185,7 @@ class PostgresStorage:
                 probabilities=probabilities,
                 num_frames=num_frames,
                 inference_time_ms=round(inference_time_ms, 2),
-                is_alert=(predicted_class != "background_noise"),
+                is_alert=(predicted_class in EMERGENCY_CLASSES),
             )
             session.add(result)
 

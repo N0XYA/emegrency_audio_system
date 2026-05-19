@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.config import SERVER_CONFIG, CLASSES, POSTPROCESSING_CONFIG
-from app.modules.inference import inference_engine, model_manager
+from app.modules.inference import inference_engine, model_manager, EMERGENCY_CLASSES
 from app.modules.storage import redis_storage, postgres_storage
 from app.monitoring.metrics import (
     requests_total, detections_total, inference_latency,
@@ -130,7 +130,10 @@ async def classify_sync(
         elapsed_ms = (time.perf_counter() - t0) * 1000
 
         result_dict = result_obj.to_dict()
-        is_alert = result_dict["predicted_class"] != "background_noise"
+        # Аварийный сигнал — это предсказание из множества EMERGENCY_CLASSES.
+        # Раньше сравнивалось с "background_noise", которого нет в CLASSES,
+        # из-за чего is_alert всегда был True.
+        is_alert = result_dict["predicted_class"] in EMERGENCY_CLASSES
 
         response_data = {
             "request_id": request_id,
