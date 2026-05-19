@@ -4,6 +4,9 @@ app/modules/inference.py — Модуль инференса.
 Компоненты:
   - ModelManager   : однократная загрузка модели при старте сервиса
   - InferenceEngine: пакетный и потоковый инференс
+
+Важно: модель возвращает логиты. Softmax применяется здесь явно,
+чтобы не смешивать его с CrossEntropyLoss при обучении.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from typing import Dict, List, Optional, Union
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 from app.config import (
     CLASSES, IDX_TO_CLASS, MODEL_CONFIG, TRAINING_CONFIG,
@@ -27,11 +31,21 @@ from app.modules.preprocessing import (
 
 logger = logging.getLogger(__name__)
 
+# Порог уверенности: если ни один аварийный класс не превышает его,
+# результат считается "нейтральным / фоновый шум"
+CONFIDENCE_THRESHOLD = 0.45
+
+# Классы, которые считаются аварийными (не нейтральными)
+EMERGENCY_CLASSES = {"ambulance", "firetruck", "police", "air_raid_siren"}
+
+
+# ---------------------------------------------------------------------------
+# Менеджер модели (Singleton)
+# ---------------------------------------------------------------------------
 
 class ModelManager:
     """
     Загружает модель один раз при старте сервиса и хранит её в памяти.
-    Потокобезопасен для read-only инференса.
     """
 
     _instance: Optional["ModelManager"] = None
@@ -45,14 +59,17 @@ class ModelManager:
     def initialize(
         self,
         model_path: Optional[Path] = None,
-        device: Optional[torch.device] = None,
+        device=None,
     ) -> None:
         if self._initialized:
             logger.info("ModelManager уже инициализирован.")
             return
 
-        if device is None:
-            device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+        if device is None or isinstance(device, str):
+            if device == "mps" or (device is None and torch.backends.mps.is_available()):
+                device = torch.device("mps")
+            else:
+                device = torch.device("cpu")
         self.device = device
 
         if model_path is None:
@@ -69,17 +86,13 @@ class ModelManager:
         self.model = EmergencyAudioClassifier.load(model_path, device=device)
         self.model = self.model.to(device)
         self.model.eval()
-        elapsed = time.perf_counter() - t0
-        logger.info(f"Модель загружена за {elapsed:.2f} с")
+        logger.info(f"Модель загружена за {time.perf_counter() - t0:.2f} с")
 
-        # Загружаем статистики нормализации
         norm = get_normalizer()
         if not norm._loaded:
-            loaded = norm.load()
-            if not loaded:
+            if not norm.load():
                 logger.warning(
-                    "Статистики нормализации не найдены — нормализация отключена. "
-                    "Запустите обучение для их вычисления."
+                    "Статистики нормализации не найдены — нормализация отключена."
                 )
 
         self._initialized = True
@@ -94,7 +107,6 @@ class ModelManager:
         return self.model
 
 
-# Глобальный экземпляр
 model_manager = ModelManager()
 
 
@@ -105,14 +117,29 @@ model_manager = ModelManager()
 class ClassificationResult:
     def __init__(
         self,
-        probabilities: np.ndarray,          # [num_classes] float32
+        probabilities: np.ndarray,   # [num_classes] float32, после softmax
         class_names: List[str] = CLASSES,
+        threshold: float = CONFIDENCE_THRESHOLD,
     ):
-        self.probabilities = probabilities
-        self.class_names = class_names
-        self.predicted_idx: int = int(np.argmax(probabilities))
-        self.predicted_class: str = class_names[self.predicted_idx]
-        self.confidence: float = float(probabilities[self.predicted_idx])
+        self.probabilities  = probabilities
+        self.class_names    = class_names
+        self.predicted_idx  = int(np.argmax(probabilities))
+        self.confidence     = float(probabilities[self.predicted_idx])
+
+        # Определяем, является ли предсказание аварийным и уверенным
+        top_class = class_names[self.predicted_idx]
+        is_emergency = top_class in EMERGENCY_CLASSES
+
+        if is_emergency and self.confidence >= threshold:
+            self.predicted_class = top_class
+        else:
+            # Недостаточная уверенность или нейтральный класс — возвращаем нейтральный
+            # Находим нейтральный класс в списке (traffic / background_noise)
+            neutral = next(
+                (c for c in class_names if c not in EMERGENCY_CLASSES),
+                class_names[self.predicted_idx],
+            )
+            self.predicted_class = neutral
 
     def to_dict(self) -> Dict:
         return {
@@ -137,31 +164,21 @@ class ClassificationResult:
 # ---------------------------------------------------------------------------
 
 class InferenceEngine:
-    """
-    Выполняет классификацию аудиосегментов.
-
-    Поддерживает:
-      - batch_infer_file : весь файл → усреднение по фреймам
-      - infer_segment    : один сегмент (потоковый режим)
-      - batch_infer_segments : список тензоров → список результатов
-    """
-
     def __init__(self, manager: ModelManager = model_manager):
         self._manager = manager
 
     @torch.no_grad()
     def _forward_batch(self, tensors: List[torch.Tensor]) -> np.ndarray:
         """
-        Прямой проход пакета тензоров [3, 128, 32] через сеть.
-
-        Returns:
-            np.ndarray [N, num_classes]
+        Прямой проход пакета [3, 128, 32] → вероятности [N, num_classes].
+        Softmax применяется здесь явно к логитам модели.
         """
-        model = self._manager.get_model()
+        model  = self._manager.get_model()
         device = self._manager.device
 
-        batch = torch.stack(tensors, dim=0).to(device)   # [N, 3, 128, 32]
-        probs = model(batch).cpu().numpy()                # [N, num_classes]
+        batch  = torch.stack(tensors, dim=0).to(device)  # [N, 3, 128, 32]
+        logits = model(batch)                             # [N, num_classes] — логиты
+        probs  = F.softmax(logits, dim=1).cpu().numpy()  # [N, num_classes]
         return probs
 
     # ------------------------------------------------------------------
@@ -173,34 +190,19 @@ class InferenceEngine:
         source: Union[str, Path, bytes],
     ) -> ClassificationResult:
         """
-        Инференс аудиофайла целиком.
-
-        Все сегменты обрабатываются за один прямой проход.
-        Итоговое решение — мягкое голосование (усреднение вероятностей).
-
-        Returns:
-            ClassificationResult с усреднёнными вероятностями.
+        Инференс аудиофайла целиком. Мягкое голосование по сегментам.
         """
-        t0 = time.perf_counter()
-
-        # Предобработка
         segments = preprocess_file(source, normalize=True)
         if not segments:
             raise ValueError("Не удалось извлечь сегменты из аудиофайла.")
 
-        # Инференс пакетом
         probs_matrix = self._forward_batch(segments)   # [M, C]
+        avg_probs    = probs_matrix.mean(axis=0)       # [C]
 
-        # Мягкое голосование: среднее по фреймам
-        avg_probs = probs_matrix.mean(axis=0)          # [C]
-
-        elapsed = time.perf_counter() - t0
         logger.debug(
             f"batch_infer_file: {len(segments)} сегментов, "
-            f"результат={CLASSES[avg_probs.argmax()]}, "
-            f"время={elapsed*1000:.1f} мс"
+            f"результат={CLASSES[avg_probs.argmax()]} ({avg_probs.max():.3f})"
         )
-
         return ClassificationResult(avg_probs)
 
     # ------------------------------------------------------------------
@@ -209,16 +211,11 @@ class InferenceEngine:
 
     def infer_segment(self, chunk: np.ndarray) -> ClassificationResult:
         """
-        Инференс одного чанка из потокового буфера.
-
-        Args:
-            chunk: np.ndarray [segment_samples] float32, 16 кГц, mono
-
-        Returns:
-            ClassificationResult
+        Инференс одного чанка (потоковый режим).
+        chunk: [segment_samples] float32, mono 16 кГц
         """
-        mel = preprocess_chunk(chunk, normalize=True)     # [3, 128, 32]
-        probs = self._forward_batch([mel])                # [1, C]
+        mel   = preprocess_chunk(chunk, normalize=True)
+        probs = self._forward_batch([mel])
         return ClassificationResult(probs[0])
 
     # ------------------------------------------------------------------
@@ -228,15 +225,8 @@ class InferenceEngine:
     def batch_infer_segments(
         self, tensors: List[torch.Tensor]
     ) -> List[ClassificationResult]:
-        """
-        Инференс списка уже предобработанных тензоров [3, 128, 32].
-
-        Returns:
-            Список ClassificationResult (по одному на тензор).
-        """
-        probs_matrix = self._forward_batch(tensors)   # [N, C]
+        probs_matrix = self._forward_batch(tensors)
         return [ClassificationResult(probs_matrix[i]) for i in range(len(tensors))]
 
 
-# Глобальный экземпляр движка
 inference_engine = InferenceEngine(model_manager)

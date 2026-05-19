@@ -137,8 +137,8 @@ class TrainingConfig:
     val_split: float = 0.15
     test_split: float = 0.15
     patience: int = 7
-    best_model_path: Path = CHECKPOINTS_DIR / "best_model.pt"
-    final_model_path: Path = CHECKPOINTS_DIR / "final_model.pt"
+    best_model_path: Path = CHECKPOINTS_DIR / "v2/best_model.pt"
+    final_model_path: Path = CHECKPOINTS_DIR / "v2/final_model.pt"
 
 
 TRAINING_CONFIG = TrainingConfig()

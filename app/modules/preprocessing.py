@@ -299,6 +299,11 @@ def preprocess_file(
 
     Returns:
         Список тензоров [3, 128, 32] — по одному на каждый сегмент.
+
+    Примечание: spectral_subtraction отключена — самописный ISTFT нарушает
+    амплитуду сигнала (диапазон уходит в [-150, +95] вместо [-1, +1]),
+    что полностью ломает мел-спектрограмму. Лог-мел и без того робастен
+    к стационарному шуму за счёт логарифмирования.
     """
     # 1. Загрузка
     waveform, sr = load_audio(source)
@@ -309,8 +314,8 @@ def preprocess_file(
     # 3. Нормализация амплитуды
     waveform = peak_normalize(waveform)
 
-    # 4. Спектральное вычитание
-    waveform = spectral_subtraction(waveform)
+    # 4. Спектральное вычитание — ОТКЛЮЧЕНО (ломает амплитуду)
+    # waveform = spectral_subtraction(waveform)
 
     # 5. Сегментация
     segments = segment_signal(waveform)

@@ -41,9 +41,6 @@ logger = logging.getLogger(__name__)
 import ssl
 ssl._create_default_https_context = ssl._create_unverified_context
 
-# ---------------------------------------------------------------------------
-# Воспроизводимость
-# ---------------------------------------------------------------------------
 
 def set_seed(seed: int) -> None:
     random.seed(seed)
@@ -53,23 +50,6 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-# ---------------------------------------------------------------------------
-# Взвешенная функция потерь
-# ---------------------------------------------------------------------------
-
-def build_criterion(class_weights: torch.Tensor, device: torch.device) -> nn.CrossEntropyLoss:
-    """
-    CrossEntropyLoss с весами классов.
-    Внимание: CrossEntropyLoss ожидает logits, поэтому при обучении
-    мы НЕ применяем Softmax — он встроен в loss.
-    Для инференса Softmax всё равно остаётся в голове модели.
-    """
-    return nn.CrossEntropyLoss(weight=class_weights.to(device))
-
-
-# ---------------------------------------------------------------------------
-# Один проход по эпохе
-# ---------------------------------------------------------------------------
 
 def run_epoch(
     model: EmergencyAudioClassifier,
@@ -90,23 +70,11 @@ def run_epoch(
 
     with torch.set_grad_enabled(train):
         for batch_mel, batch_labels in loader:
-            # batch_mel    = batch_mel.to(device, non_blocking=True)
-            batch_mel = batch_mel.to(next(model.parameters()).device)
+            batch_mel    = batch_mel.to(device, non_blocking=True)
             batch_labels = batch_labels.to(device, non_blocking=True)
 
-            # Forward
-            # При обучении подаём логиты в loss (обходим Softmax в голове)
-            # Для этого временно заменяем последний слой — нет, проще:
-            # используем log_softmax + NLLLoss или просто принимаем
-            # что CrossEntropyLoss принимает и вероятности тоже.
-            # Но правильнее — убрать Softmax из forward при обучении.
-            # Здесь используем прямой forward (с Softmax) + NLLLoss.
-            probs = model(batch_mel)                    # [B, C] — вероятности
-            log_probs = torch.log(probs + 1e-9)
-            loss = nn.functional.nll_loss(
-                log_probs, batch_labels,
-                weight=criterion.weight,
-            )
+            logits = model(batch_mel)                   # [B, C] — логиты
+            loss   = criterion(logits, batch_labels)      # CrossEntropyLoss
 
             if train and optimizer is not None:
                 optimizer.zero_grad()
@@ -116,7 +84,7 @@ def run_epoch(
                 optimizer.step()
 
             total_loss += loss.item() * batch_labels.size(0)
-            preds = probs.argmax(dim=1)
+            preds = logits.argmax(dim=1)
             correct += (preds == batch_labels).sum().item()
             total += batch_labels.size(0)
 
@@ -124,10 +92,6 @@ def run_epoch(
     accuracy = correct / max(total, 1)
     return avg_loss, accuracy
 
-
-# ---------------------------------------------------------------------------
-# Ранняя остановка
-# ---------------------------------------------------------------------------
 
 class EarlyStopping:
     def __init__(self, patience: int, min_delta: float = 1e-4):
@@ -145,34 +109,41 @@ class EarlyStopping:
         return self.counter >= self.patience
 
 
-# ---------------------------------------------------------------------------
-# Вычисление статистик нормализации
-# ---------------------------------------------------------------------------
+def compute_and_save_norm_stats(data_dir: Path) -> None:
+    """
+    Вычисляет μ и σ по обучающей выборке БЕЗ нормализации.
+    Всегда пересчитывает заново — чтобы смена датасета или числа классов
+    не оставляла устаревший norm_stats.npz.
 
-def compute_and_save_norm_stats(train_loader: DataLoader) -> None:
+    Важно: создаёт отдельный датасет без нормализации (normalize=False),
+    чтобы не применять старые/несуществующие статистики к новым данным.
     """
-    Вычисляет μ и σ по обучающей выборке (без аугментации, до нормализации).
-    Сохраняет в STATS_DIR/norm_stats.npz.
-    """
+    from training.dataset import EmergencyAudioDataset
+
+    logger.info("Вычисление статистик нормализации (всегда пересчитываем)...")
+
+    # Датасет без нормализации — только сырые мел-спектрограммы
+    raw_ds = EmergencyAudioDataset(data_dir, split="train", augment=False)
+
     normalizer = get_normalizer()
-    if normalizer._loaded:
-        logger.info("Статистики нормализации уже загружены, пропускаем вычисление.")
-        return
+    # Сбрасываем старые статистики если они были загружены
+    normalizer._loaded = False
+    normalizer.mean = None
+    normalizer.std  = None
 
-    logger.info("Вычисление статистик нормализации...")
     tensors = []
-    for batch_mel, _ in train_loader:
-        for mel in batch_mel:
-            tensors.append(mel)
-        if len(tensors) >= 1000:   # достаточно 1000 образцов
+    for mel, _ in raw_ds:
+        tensors.append(mel)
+        if len(tensors) >= 1000:
             break
+
     normalizer.fit(tensors)
-    logger.info("Статистики нормализации сохранены.")
+    logger.info(
+        f"Статистики нормализации сохранены. "
+        f"mean=[{normalizer.mean.min():.3f}, {normalizer.mean.max():.3f}], "
+        f"std=[{normalizer.std.min():.3f}, {normalizer.std.max():.3f}]"
+    )
 
-
-# ---------------------------------------------------------------------------
-# Основная функция обучения
-# ---------------------------------------------------------------------------
 
 def train(data_dir: Path) -> None:
     cfg = TRAINING_CONFIG
@@ -182,23 +153,15 @@ def train(data_dir: Path) -> None:
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     logger.info(f"Устройство: {device}")
 
-    # --- Данные ---
+    compute_and_save_norm_stats(data_dir)
+
     train_loader, val_loader, _ = build_dataloaders(data_dir, seed=cfg.seed)
 
-    # --- Статистики нормализации (вычислить до обучения) ---
-    # Временно отключаем нормализацию в датасете для сбора статистик
-    compute_and_save_norm_stats(train_loader)
-
-    # --- Модель ---
     model = build_model(pretrained=True, device=device)
 
-    # Веса классов из обучающего датасета
-    class_weights = train_loader.dataset.get_class_weights()
-    criterion = build_criterion(class_weights, device)
+    class_weights = train_loader.dataset.get_class_weights().to(device)
+    criterion = nn.CrossEntropyLoss(weight=class_weights)
 
-    # ===================================================================
-    # Этап 1: backbone заморожен, обучаем только голову
-    # ===================================================================
     logger.info("=" * 60)
     logger.info("ЭТАП 1: обучение классификационной головы (backbone заморожен)")
     logger.info("=" * 60)
@@ -232,9 +195,6 @@ def train(data_dir: Path) -> None:
             logger.info(f"  → Ранняя остановка на эпохе {epoch}")
             break
 
-    # ===================================================================
-    # Этап 2: fine-tuning всей сети
-    # ===================================================================
     logger.info("=" * 60)
     logger.info("ЭТАП 2: fine-tuning всей сети (backbone разморожен)")
     logger.info("=" * 60)
@@ -284,10 +244,6 @@ def train(data_dir: Path) -> None:
     logger.info(f"Обучение завершено. Финальная модель: {cfg.final_model_path}")
     logger.info(f"Лучшая модель:                       {cfg.best_model_path}")
 
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Обучение классификатора аварийных сигналов")

@@ -185,7 +185,9 @@ class EmergencyAudioDataset(Dataset):
                 waveform, sr = load_audio(fp)
                 waveform = resample_and_mono(waveform, sr)
                 waveform = peak_normalize(waveform)
-                waveform = spectral_subtraction(waveform)
+                # spectral_subtraction отключена — ломает амплитуду сигнала,
+                # пайплайн инференса её тоже не применяет.
+                # waveform = spectral_subtraction(waveform)
                 segs = segment_signal(waveform)
                 for i in range(len(segs)):
                     self.samples.append((fp, label, i))
