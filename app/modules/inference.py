@@ -147,12 +147,16 @@ class ClassificationResult:
             self.predicted_class = top_class
         else:
             # Недостаточная уверенность, малый отрыв или нейтральный класс —
-            # классифицируем как нейтральный (трафик / фоновый шум).
-            neutral = next(
+            # классифицируем как нейтральный (всё, что не сирена).
+            # Если в списке классов есть явный «не-аварийный» класс
+            # (например, "neutral") — используем его имя. Иначе возвращаем
+            # синтетическую строку "neutral" — это позволяет работать в
+            # режиме 4-х классов (только сирены, без явного нейтрального
+            # класса в обучении), полагаясь только на отказ по порогу.
+            self.predicted_class = next(
                 (c for c in class_names if c not in EMERGENCY_CLASSES),
-                class_names[self.predicted_idx],
+                "neutral",
             )
-            self.predicted_class = neutral
 
     def to_dict(self) -> Dict:
         return {

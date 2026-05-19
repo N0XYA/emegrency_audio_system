@@ -71,7 +71,7 @@ class ClassificationResult(Base):
     num_frames = Column(Integer, nullable=True)        # число сегментов
     inference_time_ms = Column(Float, nullable=True)   # задержка инференса
 
-    is_alert = Column(Boolean, default=False)          # True если не background_noise
+    is_alert = Column(Boolean, default=False)          # True если predicted_class — аварийный (сирена)
 
     request = relationship("ClassificationRequest", back_populates="result")
 
