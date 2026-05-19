@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from sklearn.metrics import (
     accuracy_score,
     classification_report,
@@ -57,7 +58,14 @@ def collect_predictions(
 
     for batch_mel, batch_labels in loader:
         batch_mel = batch_mel.to(device, non_blocking=True)
-        probs = model(batch_mel).cpu().numpy()
+        # КРИТИЧНО: модель возвращает логиты, не вероятности
+        # (Softmax вынесен из forward для численной стабильности обучения).
+        # Без F.softmax здесь calibrate_thresholds сохранил бы пороги в
+        # логит-шкале (например, θ=5.2 или θ=-1.3), которые в инференсе
+        # сравниваются с softmax-вероятностями [0..1] — пороги никогда
+        # не пробиваются, события обнаружения не срабатывают.
+        logits = model(batch_mel)
+        probs  = F.softmax(logits, dim=1).cpu().numpy()
         all_proba.append(probs)
         all_true.append(batch_labels.numpy())
 

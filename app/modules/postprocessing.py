@@ -76,13 +76,32 @@ class ThresholdComparator:
 
     def _load_thresholds(self) -> None:
         path = POSTPROCESSING_CONFIG.thresholds_path
-        if Path(path).exists():
-            with open(path, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-            self.thresholds.update(loaded)
-            logger.info(f"Пороги загружены из {path}: {self.thresholds}")
-        else:
-            logger.info("Файл порогов не найден — используются значения по умолчанию (0.5).")
+        if not Path(path).exists():
+            logger.info("Файл порогов не найден — используются значения по умолчанию.")
+            return
+
+        with open(path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+
+        # Валидация: порог должен быть в [0, 1] (softmax-вероятность).
+        # Если найдены значения вне этого диапазона — скорее всего это
+        # логиты от старого evaluate.py (до фикса с softmax). Игнорируем
+        # такие значения, чтобы не сломать detect() в постобработке.
+        for cls, theta in loaded.items():
+            if not isinstance(theta, (int, float)):
+                logger.warning(f"Порог '{cls}': не число ({theta!r}) — пропускаю")
+                continue
+            if not (0.0 <= float(theta) <= 1.0):
+                logger.warning(
+                    f"Порог '{cls}'={theta} вне [0..1] — похоже, это логит "
+                    f"из старого evaluate.py (до фикса softmax). Игнорирую, "
+                    f"использую дефолт {self.thresholds.get(cls, 0.5)}. "
+                    f"Перезапустите: python -m training.evaluate --data_dir <путь>"
+                )
+                continue
+            self.thresholds[cls] = float(theta)
+
+        logger.info(f"Пороги загружены из {path}: {self.thresholds}")
 
     def detect(self, smoothed_probs: np.ndarray) -> Optional[Tuple[str, float]]:
         """

@@ -32,15 +32,25 @@ from app.modules.postprocessing import EMERGENCY_CLASSES
 
 logger = logging.getLogger(__name__)
 
-# Порог уверенности: если ни один аварийный класс не превышает его,
-# результат считается "нейтральным / фоновый шум"
-CONFIDENCE_THRESHOLD = 0.55
-
-# Минимальный отрыв top-1 от top-2 для аварийной классификации.
-# Если модель «колеблется» (например, ambulance=0.32, police=0.30), это
-# почти всегда означает шум/трафик, а не реальный сигнал. Без этой проверки
-# смещённая модель уверенно выдаёт «скорая помощь» даже на нерелевантном звуке.
-MIN_TOP1_MARGIN = 0.12
+# Порог уверенности и отрыв top1-top2 — фильтры для понижения
+# слабо-уверенных аварийных предсказаний до neutral.
+#
+# Калибровка значений:
+#   - 5 классов ⇒ равномерный softmax даёт 0.20 на класс. Уверенное
+#     предсказание сирены обычно даёт 0.5-0.9 на целевой класс.
+#   - CONFIDENCE_THRESHOLD=0.30: «модель должна быть хотя бы немного
+#     уверена выше уровня случайности (0.20)». Слишком высокий порог
+#     (например, 0.55) демотит ВСЁ в neutral, т.к. в out-of-distribution
+#     данных softmax часто размазан.
+#   - MIN_TOP1_MARGIN=0.0: отключено по умолчанию (доверяем argmax).
+#     Поднять до 0.05-0.10 если модель часто выдаёт два близких класса.
+#
+# Эти значения умышленно сделаны мягкими — лучше показать пользователю,
+# что думает модель, чем спрятать всё за фильтром. Для жёсткой
+# постобработки используется DecisionAggregator с per-class порогами
+# из thresholds.json (после калибровки через evaluate.py).
+CONFIDENCE_THRESHOLD = 0.30
+MIN_TOP1_MARGIN = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -95,8 +105,25 @@ class ModelManager:
         norm = get_normalizer()
         if not norm._loaded:
             if not norm.load():
-                logger.warning(
-                    "Статистики нормализации не найдены — нормализация отключена."
+                logger.error(
+                    "═══════════════════════════════════════════════════════\n"
+                    "  КРИТИЧНО: файл norm_stats.npz НЕ найден.\n"
+                    "  Модель обучалась С нормализацией мел-спектрограмм по μ/σ,\n"
+                    "  поэтому без этих статистик инференс выдаёт МУСОР\n"
+                    "  (вход модели в неправильном масштабе → выход недетерминированный).\n"
+                    "\n"
+                    "  Ожидаемое расположение: %s\n"
+                    "  Решение: перезапустите обучение (python -m training.train --data_dir <путь>)\n"
+                    "  — оно пересчитает статистики и сохранит их в checkpoints/stats/.\n"
+                    "  ИЛИ скопируйте norm_stats.npz из существующего обучения.\n"
+                    "═══════════════════════════════════════════════════════",
+                    norm.STATS_FILE,
+                )
+            else:
+                logger.info(
+                    f"Статистики нормализации загружены: "
+                    f"mean=[{norm.mean.min():.3f}, {norm.mean.max():.3f}], "
+                    f"std=[{norm.std.min():.3f}, {norm.std.max():.3f}]"
                 )
 
         self._initialized = True
@@ -138,6 +165,12 @@ class ClassificationResult:
         sorted_probs = np.sort(probabilities)[::-1]
         self.margin = float(sorted_probs[0] - sorted_probs[1]) if len(sorted_probs) > 1 else 1.0
 
+        # Сырое предсказание модели — argmax без фильтров.
+        # Сохраняем для диагностики: пользователь видит, что думает
+        # модель ДО постфильтра. Полезно понять, занижают ли фильтры
+        # валидные срабатывания или модель действительно «не знает».
+        self.raw_predicted_class = class_names[self.predicted_idx]
+
         top_class = class_names[self.predicted_idx]
         is_emergency = top_class in EMERGENCY_CLASSES
         confident = self.confidence >= threshold
@@ -147,12 +180,7 @@ class ClassificationResult:
             self.predicted_class = top_class
         else:
             # Недостаточная уверенность, малый отрыв или нейтральный класс —
-            # классифицируем как нейтральный (всё, что не сирена).
-            # Если в списке классов есть явный «не-аварийный» класс
-            # (например, "neutral") — используем его имя. Иначе возвращаем
-            # синтетическую строку "neutral" — это позволяет работать в
-            # режиме 4-х классов (только сирены, без явного нейтрального
-            # класса в обучении), полагаясь только на отказ по порогу.
+            # классифицируем как нейтральный.
             self.predicted_class = next(
                 (c for c in class_names if c not in EMERGENCY_CLASSES),
                 "neutral",
@@ -161,6 +189,7 @@ class ClassificationResult:
     def to_dict(self) -> Dict:
         return {
             "predicted_class": self.predicted_class,
+            "raw_predicted_class": self.raw_predicted_class,
             "confidence": round(self.confidence, 4),
             "margin": round(self.margin, 4),
             "probabilities": {
