@@ -711,7 +711,7 @@ input[type=file] { display: none; }
     <span class="class-chip emergency">🚒 firetruck</span>
     <span class="class-chip emergency">🚔 police</span>
     <span class="class-chip emergency">🚨 air_raid_siren</span>
-    <span class="class-chip background">🚗 neutral (трафик/фон)</span>
+    <span class="class-chip background">🔇 нейтральный</span>
   </div>
 
   <div class="card">
@@ -782,7 +782,7 @@ input[type=file] { display: none; }
     <span class="class-chip emergency">🚒 firetruck</span>
     <span class="class-chip emergency">🚔 police</span>
     <span class="class-chip emergency">🚨 air_raid_siren</span>
-    <span class="class-chip background">🚗 neutral (трафик/фон)</span>
+    <span class="class-chip background">🔇 нейтральный</span>
   </div>
 
   <div class="card">
@@ -922,16 +922,25 @@ input[type=file] { display: none; }
 const API = '';  // same origin — FastAPI отдаёт фронт и API
 
 /* ── Классы системы ──
-   Аварийные (alert) — 4 класса сирен.
-   Нейтральный — всё остальное (трафик, городской фон, разговоры, тишина). */
+   Аварийные (alert) — 4 класса сирен. Им сопоставлены отдельные подписи.
+   Всё остальное (любой не-аварийный класс модели — neutral, traffic,
+   background и т.п., а также случай «модель не уверена» / нет
+   срабатывания) показывается единой меткой «🔇 Нейтральный». */
 const CLASS_LABELS = {
   ambulance:       '🚑 Скорая помощь',
   firetruck:       '🚒 Пожарная машина',
   police:          '🚔 Полиция',
   air_raid_siren:  '🚨 Сирена тревоги',
-  neutral:         '🚗 Трафик / фон',
 };
 const EMERGENCY_CLASSES = new Set(['ambulance','firetruck','police','air_raid_siren']);
+const NEUTRAL_LABEL = '🔇 Нейтральный';
+
+/* Возвращает подпись для показа в UI: либо специфичную для сирены,
+   либо единую «Нейтральный» для любого не-аварийного класса. */
+function displayClass(cls) {
+  if (cls && EMERGENCY_CLASSES.has(cls)) return CLASS_LABELS[cls];
+  return NEUTRAL_LABEL;
+}
 
 /* ══════════════════════════════════════
    TABS
@@ -981,16 +990,36 @@ function renderRing(id, conf) {
   document.getElementById(id).style.strokeDashoffset = offset;
 }
 
+/* Сворачивает probs так, что все не-аварийные классы объединяются
+   в один синтетический "neutral" с суммарной вероятностью.
+   Возвращает [ [cls, prob], ... ] отсортированный по убыванию. */
+function collapseProbs(probs) {
+  const out = {};
+  let neutralSum = 0;
+  for (const [cls, p] of Object.entries(probs)) {
+    if (EMERGENCY_CLASSES.has(cls)) {
+      out[cls] = (out[cls] || 0) + p;
+    } else {
+      neutralSum += p;
+    }
+  }
+  out['neutral'] = neutralSum;
+  return Object.entries(out).sort((a, b) => b[1] - a[1]);
+}
+
 function renderBars(containerId, probs, topClass) {
   const container = document.getElementById(containerId);
   container.innerHTML = '';
-  const sorted = Object.entries(probs).sort((a,b) => b[1]-a[1]);
-  sorted.forEach(([cls, prob]) => {
+  const collapsed = collapseProbs(probs);
+  // Если top-класс не-аварийный (даже если backend назвал его как-нибудь
+  // иначе) — подсвечиваем сводный «neutral»-бар.
+  const topKey = EMERGENCY_CLASSES.has(topClass) ? topClass : 'neutral';
+  collapsed.forEach(([cls, prob]) => {
     const pct = (prob * 100).toFixed(1);
-    const isTop = cls === topClass;
+    const isTop = cls === topKey;
     container.innerHTML += `
       <div class="prob-row">
-        <div class="prob-name">${CLASS_LABELS[cls] || cls}</div>
+        <div class="prob-name">${displayClass(cls)}</div>
         <div class="prob-track"><div class="prob-fill ${isTop?'top':''}" style="width:${pct}%"></div></div>
         <div class="prob-val">${pct}%</div>
       </div>`;
@@ -1005,7 +1034,7 @@ function renderResult(prefix, data) {
   const frames = data.num_frames ?? data.result?.num_frames;
   const isAlert = EMERGENCY_CLASSES.has(cls);
 
-  document.getElementById(prefix+'Class').textContent = CLASS_LABELS[cls] || cls;
+  document.getElementById(prefix+'Class').textContent = displayClass(cls);
   document.getElementById(prefix+'Conf').textContent = Math.round(conf*100)+'%';
   renderRing(prefix+'Ring', conf);
   renderBars(prefix+'Bars', probs, cls);
@@ -1013,7 +1042,7 @@ function renderResult(prefix, data) {
   const alertEl = document.getElementById(prefix+'Alert');
   alertEl.innerHTML = isAlert
     ? '<div class="alert-badge alert"><span class="dot"></span>АВАРИЙНЫЙ СИГНАЛ</div>'
-    : '<div class="alert-badge safe"><span class="dot"></span>ТРАФИК / ФОН</div>';
+    : '<div class="alert-badge safe"><span class="dot"></span>НЕЙТРАЛЬНЫЙ</div>';
 
   if (timeMs !== undefined)
     document.getElementById(prefix+'Time').textContent = timeMs + ' мс';
@@ -1249,7 +1278,7 @@ function connectWS() {
       document.getElementById('wsLatency').textContent = msg.inference_time_ms + ' мс';
 
       // Update last prediction
-      document.getElementById('wsLastClass').textContent = CLASS_LABELS[msg.predicted_class] || msg.predicted_class;
+      document.getElementById('wsLastClass').textContent = displayClass(msg.predicted_class);
       document.getElementById('wsLastClass').style.color =
         EMERGENCY_CLASSES.has(msg.predicted_class) ? 'var(--accent2)' : 'var(--text-mid)';
       renderBars('wsBars', msg.probabilities, msg.predicted_class);
@@ -1446,19 +1475,24 @@ function addFeedItem(msg) {
   const conf = (msg.confidence * 100).toFixed(0);
   const time = new Date().toLocaleTimeString('ru-RU', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
 
-  // Mini bar chart
-  const barsHtml = allClasses.map(cls => {
-    const h = Math.round((probs[cls] || 0) * 26);
-    const isTop = cls === topClass;
-    return `<div class="feed-bar ${isTop?'active':''}" style="height:${Math.max(h,2)}px" title="${cls}: ${((probs[cls]||0)*100).toFixed(1)}%">
-      <span class="feed-bar-label">${cls.slice(0,4)}</span>
+  // Mini bar chart — 4 аварийных класса + сводный «neutral»
+  const collapsed = Object.fromEntries(collapseProbs(probs));
+  const topKey = EMERGENCY_CLASSES.has(topClass) ? topClass : 'neutral';
+  const miniOrder = ['ambulance','firetruck','police','air_raid_siren','neutral'];
+  const barsHtml = miniOrder.map(cls => {
+    const p = collapsed[cls] || 0;
+    const h = Math.round(p * 26);
+    const isTop = cls === topKey;
+    const shortLabel = cls === 'neutral' ? 'neu' : cls.slice(0, 4);
+    return `<div class="feed-bar ${isTop?'active':''}" style="height:${Math.max(h,2)}px" title="${cls}: ${(p*100).toFixed(1)}%">
+      <span class="feed-bar-label">${shortLabel}</span>
     </div>`;
   }).join('');
 
   div.innerHTML = `
     <div class="feed-header">
       <span class="feed-event" style="color:${EMERGENCY_CLASSES.has(topClass)?'var(--accent2)':'var(--text-mid)'}">
-        ${CLASS_LABELS[topClass] || topClass}
+        ${displayClass(topClass)}
       </span>
       <span class="feed-time">${time}</span>
     </div>
@@ -1479,7 +1513,7 @@ function addDetectionItem(msg) {
   const time = new Date().toLocaleTimeString('ru-RU', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
   div.innerHTML = `
     <div class="feed-header">
-      <span class="feed-event" style="color:var(--accent2)">⚠ ОБНАРУЖЕНИЕ: ${CLASS_LABELS[msg.class] || msg.class}</span>
+      <span class="feed-event" style="color:var(--accent2)">⚠ ОБНАРУЖЕНИЕ: ${displayClass(msg.class)}</span>
       <span class="feed-time">${time}</span>
     </div>
     <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text-dim);margin-top:6px">
@@ -1513,7 +1547,7 @@ document.getElementById('clearFeed').addEventListener('click', () => {
 let flashTimer = null;
 function showDetectionFlash(cls, conf) {
   const el = document.getElementById('detectionFlash');
-  document.getElementById('flashClass').textContent = CLASS_LABELS[cls] || cls;
+  document.getElementById('flashClass').textContent = displayClass(cls);
   document.getElementById('flashConf').textContent = 'confidence: ' + (conf*100).toFixed(1) + '%';
   el.classList.add('show');
   if (flashTimer) clearTimeout(flashTimer);
