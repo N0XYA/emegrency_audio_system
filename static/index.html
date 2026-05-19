@@ -711,7 +711,7 @@ input[type=file] { display: none; }
     <span class="class-chip emergency">🚒 firetruck</span>
     <span class="class-chip emergency">🚔 police</span>
     <span class="class-chip emergency">🚨 air_raid_siren</span>
-    <span class="class-chip background">🔇 neutral</span>
+    <span class="class-chip background">🚗 neutral (трафик/фон)</span>
   </div>
 
   <div class="card">
@@ -782,7 +782,7 @@ input[type=file] { display: none; }
     <span class="class-chip emergency">🚒 firetruck</span>
     <span class="class-chip emergency">🚔 police</span>
     <span class="class-chip emergency">🚨 air_raid_siren</span>
-    <span class="class-chip background">🔇 neutral</span>
+    <span class="class-chip background">🚗 neutral (трафик/фон)</span>
   </div>
 
   <div class="card">
@@ -921,14 +921,15 @@ input[type=file] { display: none; }
 <script>
 const API = '';  // same origin — FastAPI отдаёт фронт и API
 
-/* ── Классы системы ── */
+/* ── Классы системы ──
+   Аварийные (alert) — 4 класса сирен.
+   Нейтральный — всё остальное (трафик, городской фон, разговоры, тишина). */
 const CLASS_LABELS = {
   ambulance:       '🚑 Скорая помощь',
   firetruck:       '🚒 Пожарная машина',
   police:          '🚔 Полиция',
   air_raid_siren:  '🚨 Сирена тревоги',
-  neutral:         '🔇 Нейтральный',
-  // background_noise:'🔇 Фоновый шум',
+  neutral:         '🚗 Трафик / фон',
 };
 const EMERGENCY_CLASSES = new Set(['ambulance','firetruck','police','air_raid_siren']);
 
@@ -1012,7 +1013,7 @@ function renderResult(prefix, data) {
   const alertEl = document.getElementById(prefix+'Alert');
   alertEl.innerHTML = isAlert
     ? '<div class="alert-badge alert"><span class="dot"></span>АВАРИЙНЫЙ СИГНАЛ</div>'
-    : '<div class="alert-badge safe"><span class="dot"></span>ФОНОВЫЙ ШУМ</div>';
+    : '<div class="alert-badge safe"><span class="dot"></span>ТРАФИК / ФОН</div>';
 
   if (timeMs !== undefined)
     document.getElementById(prefix+'Time').textContent = timeMs + ' мс';
@@ -1284,12 +1285,61 @@ function disconnectWS() {
   if (ws) { ws.close(); ws = null; }
 }
 
+/* Проверка наличия API + полифилл для старых браузеров.
+   Возвращает строку с понятной причиной если API недоступен, иначе null. */
+function checkMicAPI() {
+  // navigator.mediaDevices существует только в secure context
+  // (HTTPS или localhost/127.0.0.1). Если открыть страницу через
+  // http://<IP> — браузер скрывает этот API целиком.
+  if (!navigator.mediaDevices) {
+    navigator.mediaDevices = {};
+  }
+  if (!navigator.mediaDevices.getUserMedia) {
+    const legacy = navigator.getUserMedia ||
+                   navigator.webkitGetUserMedia ||
+                   navigator.mozGetUserMedia ||
+                   navigator.msGetUserMedia;
+    if (legacy) {
+      navigator.mediaDevices.getUserMedia = (c) =>
+        new Promise((res, rej) => legacy.call(navigator, c, res, rej));
+      return null;
+    }
+    const host = location.hostname;
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    const isSecure = window.isSecureContext;
+    if (!isSecure && !isLocal) {
+      return 'API микрофона заблокирован браузером: страница открыта по HTTP ' +
+             'с адреса «' + host + '». Браузеры разрешают getUserMedia только ' +
+             'на HTTPS или localhost.\n\n' +
+             'Решения:\n' +
+             '  • открыть http://localhost:8000 (если сервер на этой машине)\n' +
+             '  • настроить HTTPS на сервере\n' +
+             '  • в Chrome: chrome://flags/#unsafely-treat-insecure-origin-as-secure ' +
+             '    добавить http://' + location.host + ' и перезапустить браузер';
+    }
+    return 'Браузер не поддерживает API доступа к микрофону (MediaDevices.getUserMedia).';
+  }
+  return null;
+}
+
 /* Microphone → PCM float32 → WebSocket */
 async function startMic() {
+  const apiError = checkMicAPI();
+  if (apiError) {
+    alert(apiError);
+    return false;
+  }
+
   try {
     micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
   } catch(e) {
-    alert('Нет доступа к микрофону: ' + e.message);
+    let hint = '';
+    if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
+      hint = '\n\nДоступ запрещён пользователем. Разрешите его в настройках сайта в браузере.';
+    } else if (e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError') {
+      hint = '\n\nМикрофон не найден. Проверьте подключение устройства.';
+    }
+    alert('Нет доступа к микрофону: ' + (e.message || e.name) + hint);
     return false;
   }
 

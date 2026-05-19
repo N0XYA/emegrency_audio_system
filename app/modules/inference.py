@@ -34,7 +34,13 @@ logger = logging.getLogger(__name__)
 
 # Порог уверенности: если ни один аварийный класс не превышает его,
 # результат считается "нейтральным / фоновый шум"
-CONFIDENCE_THRESHOLD = 0.45
+CONFIDENCE_THRESHOLD = 0.55
+
+# Минимальный отрыв top-1 от top-2 для аварийной классификации.
+# Если модель «колеблется» (например, ambulance=0.32, police=0.30), это
+# почти всегда означает шум/трафик, а не реальный сигнал. Без этой проверки
+# смещённая модель уверенно выдаёт «скорая помощь» даже на нерелевантном звуке.
+MIN_TOP1_MARGIN = 0.12
 
 
 # ---------------------------------------------------------------------------
@@ -118,21 +124,30 @@ class ClassificationResult:
         probabilities: np.ndarray,   # [num_classes] float32, после softmax
         class_names: List[str] = CLASSES,
         threshold: float = CONFIDENCE_THRESHOLD,
+        min_margin: float = MIN_TOP1_MARGIN,
     ):
         self.probabilities  = probabilities
         self.class_names    = class_names
         self.predicted_idx  = int(np.argmax(probabilities))
         self.confidence     = float(probabilities[self.predicted_idx])
 
-        # Определяем, является ли предсказание аварийным и уверенным
+        # Отрыв top-1 от top-2 — мера «решительности» предсказания.
+        # Если модель колеблется (близкие вероятности у нескольких классов),
+        # её ответу нельзя доверять, особенно с учётом известного смещения
+        # обученной модели в сторону самого частого класса.
+        sorted_probs = np.sort(probabilities)[::-1]
+        self.margin = float(sorted_probs[0] - sorted_probs[1]) if len(sorted_probs) > 1 else 1.0
+
         top_class = class_names[self.predicted_idx]
         is_emergency = top_class in EMERGENCY_CLASSES
+        confident = self.confidence >= threshold
+        decisive = self.margin >= min_margin
 
-        if is_emergency and self.confidence >= threshold:
+        if is_emergency and confident and decisive:
             self.predicted_class = top_class
         else:
-            # Недостаточная уверенность или нейтральный класс — возвращаем нейтральный
-            # Находим нейтральный класс в списке (traffic / background_noise)
+            # Недостаточная уверенность, малый отрыв или нейтральный класс —
+            # классифицируем как нейтральный (трафик / фоновый шум).
             neutral = next(
                 (c for c in class_names if c not in EMERGENCY_CLASSES),
                 class_names[self.predicted_idx],
@@ -143,6 +158,7 @@ class ClassificationResult:
         return {
             "predicted_class": self.predicted_class,
             "confidence": round(self.confidence, 4),
+            "margin": round(self.margin, 4),
             "probabilities": {
                 cls: round(float(p), 4)
                 for cls, p in zip(self.class_names, self.probabilities)

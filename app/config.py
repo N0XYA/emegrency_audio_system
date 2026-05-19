@@ -162,11 +162,15 @@ class PostprocessingConfig:
     # Ключи должны точно совпадать с CLASSES (без суффикса _siren).
     # Класс «neutral» здесь нужен только для полноты — постобработка его
     # игнорирует и никогда не выдаёт как событие.
+    # Пороги повышены до 0.55, т.к. обученная модель имеет смещение
+    # в сторону частого класса (ambulance). Истинные сирены обычно дают
+    # >0.7 на своём классе, поэтому 0.55 не ухудшает реальные срабатывания,
+    # но отсекает «слабые» аварийные предсказания, вызванные шумом.
     default_thresholds: Dict[str, float] = field(default_factory=lambda: {
-        "ambulance":      0.45,
-        "firetruck":      0.45,
-        "police":         0.45,
-        "air_raid_siren": 0.45,
+        "ambulance":      0.55,
+        "firetruck":      0.55,
+        "police":         0.55,
+        "air_raid_siren": 0.55,
         "neutral":        0.5,
     })
     holdoff_seconds: float = 5.0
